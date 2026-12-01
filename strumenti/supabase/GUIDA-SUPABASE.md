@@ -140,3 +140,27 @@ Nel menu giallo c'è anche **Newstands** (newstandsallestimenti.com). Stesso dat
 - **Da fare in Supabase:** Edge Functions → `ds` → **Code** → incolla tutto `2-edge-function-ds.ts` → **Deploy**.
   Se nei Secrets esiste `DS_ORIGINI`, aggiungi in fondo `,https://newstandsallestimenti.com,https://www.newstandsallestimenti.com`.
 - "Non contare le mie visite": apri una volta `newstandsallestimenti.com/?dslive=no`.
+
+---
+
+## Scheda Bing: inviare i link a Bing con un pulsante (01/12/2026)
+
+Nella dashboard c'è la scheda **Bing**. Il pulsante **Invia i prossimi 100 a Bing** fa quello che prima
+si faceva a mano in Bing Webmaster Tools → URL Submission.
+
+**Una volta sola:**
+
+1. Bing Webmaster Tools → ingranaggio **Impostazioni** (in alto a destra) → **API access** → **API Key** → **Generate** e copiate la chiave.
+2. Supabase → **Edge Functions → Secrets** → **Add new secret**: nome `BING_API_KEY`, valore = la chiave.
+3. Ripubblicate la funzione `ds`: Edge Functions → `ds` → **Code** → incollate tutto `2-edge-function-ds.ts` → **Deploy**.
+   (La tabella `bing_inviati` si crea da sola al primo clic.)
+
+**Ogni volta:**
+
+1. Mettete i link, uno per riga, in `private_area/bing-lista.txt` e pubblicate il sito (push).
+   Se il file non c'è o è vuoto, il pulsante usa la `sitemap.xml` del sito scelto in alto.
+2. Dashboard → **Bing** → **Invia i prossimi 100 a Bing**. Ogni clic manda i successivi; quelli già
+   inviati vengono saltati (lo storico è nella tabella `bing_inviati`).
+3. Il numero si può cambiare (fino a 500), ma non supera mai la quota giornaliera che Bing mostra nella scheda.
+
+Link mandati a mano dal sito di Bing: incollateli in "Segna come già inviati", così il pulsante non li rimanda.

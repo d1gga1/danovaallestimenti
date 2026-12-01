@@ -463,6 +463,8 @@ async function admin(req: Request) {
   };
   const giorno_ok = (x: string | null, def: string) => /^\d{4}-\d{2}-\d{2}$/.test(String(x ?? "")) ? String(x) : def;
 
+  if (a.startsWith("bing_")) return await adminBing(a, inp, SITO || "stand");   // scheda Bing: invio link a blocchi
+
   if (a === "live") {
     const live = await righe(`SELECT s.id, s.ritorno, s.n_visita, s.cc, s.paese, s.regione, s.citta, s.cap, s.gps_lat, s.gps_lon, s.gps_acc, s.gps_indirizzo, s.gps_citta, s.gps_cap, s.lat, s.lon, s.canale, s.sorgente, s.ingresso, s.pagina, s.titolo,
       s.dispositivo, s.browser, s.so, s.lingua, s.pagine, s.inizio, s.ultimo, s.modello, s.azioni, SUBSTR(s.visitatore, 1, 16) pid, v.nome, v.email, v.telefono
@@ -847,6 +849,89 @@ async function adminClienti(a: string, G: URLSearchParams, inp: Row, SITO: strin
 
 /* ======================= /richiesta : copia delle richieste dei moduli ======================= */
 const STATI_R: Record<string, string> = { nuova: "Nuova", contattato: "Contattato", preventivo: "Preventivo inviato", acquisita: "Acquisita", persa: "Persa" };
+/* ======================= Bing: invio dei link a blocchi (scheda "Bing" della dashboard) =======================
+   Il pulsante prende i link da danovastand.com/private_area/bing-lista.txt (se manca: dalla sitemap del sito scelto),
+   salta quelli già mandati e invia i successivi a Bing con la URL Submission API (SubmitUrlbatch).
+   Serve il segreto BING_API_KEY (Bing Webmaster Tools → Impostazioni → API access → API key). */
+const BING_KEY = Deno.env.get("BING_API_KEY") || "";
+const BING = "https://ssl.bing.com/webmaster/api.svc/json/";
+const BING_LISTA = "https://danovastand.com/private_area/bing-lista.txt";
+let tabellaBingOk = false;
+async function tabellaBing() {
+  if (tabellaBingOk) return;
+  await esegui("CREATE TABLE IF NOT EXISTS bing_inviati (sito text not null, url text not null, inviato bigint, primary key (sito, url))");
+  await esegui("ALTER TABLE bing_inviati ENABLE ROW LEVEL SECURITY");
+  tabellaBingOk = true;
+}
+function bingFiltra(testo: string, re: RegExp, dom: string) {
+  const out: string[] = [], visti = new Set<string>();
+  for (const m of testo.matchAll(re)) {
+    const u = String(m[1] || m[0]).trim();
+    try { if (new URL(u).hostname.replace(/^www\./, "") !== dom) continue; } catch { continue; }
+    if (!visti.has(u)) { visti.add(u); out.push(u); }
+  }
+  return out;
+}
+async function bingLista(dom: string): Promise<[string[], string]> {
+  const prova: [string, RegExp, string][] = [
+    [BING_LISTA, /https?:\/\/[^\s<>"',;]+/g, "private_area/bing-lista.txt"],
+    [`https://${dom}/sitemap.xml`, /<loc>\s*([^<\s]+)\s*<\/loc>/g, "sitemap.xml di " + dom],
+  ];
+  for (const [indirizzo, re, nome] of prova) {
+    try {
+      const r = await fetch(indirizzo + "?v=" + Date.now(), { headers: { "Cache-Control": "no-cache" } });
+      if (!r.ok) continue;
+      const lista = bingFiltra(await r.text(), re, dom);
+      if (lista.length) return [lista, nome];
+    } catch { /* provo la fonte successiva */ }
+  }
+  return [[], ""];
+}
+async function bingQuota(dom: string): Promise<{ giorno: number; mese: number } | null> {
+  try {
+    const r = await fetch(`${BING}GetUrlSubmissionQuota?apikey=${encodeURIComponent(BING_KEY)}&siteUrl=${encodeURIComponent("https://" + dom + "/")}`);
+    const j = await r.json();
+    const q = j?.d ?? j;
+    if (!r.ok || q?.DailyQuota === undefined) return null;
+    return { giorno: Number(q.DailyQuota) || 0, mese: Number(q.MonthlyQuota) || 0 };
+  } catch { return null; }
+}
+async function adminBing(a: string, inp: Row, sito: string) {
+  const dom = SITI[sito] || "danovastand.com";
+  await tabellaBing();
+  if (a === "bing_segna") {   // link già mandati a mano: li segno per non rimandarli
+    const urls = bingFiltra(String(inp.testo ?? ""), /https?:\/\/[^\s<>"',;]+/g, dom).slice(0, 5000);
+    for (const u of urls) await esegui("INSERT INTO bing_inviati (sito, url, inviato) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", [sito, u, ora()]);
+    json({ ok: true, segnati: urls.length });
+  }
+  if (a === "bing_azzera") { const n = await esegui("DELETE FROM bing_inviati WHERE sito = ?", [sito]); json({ ok: true, cancellati: n }); }
+  if (!BING_KEY) errore("Manca la chiave di Bing: in Supabase → Edge Functions → Secrets aggiungete BING_API_KEY (vedi GUIDA-SUPABASE.md).", 500);
+  const [lista, fonte] = await bingLista(dom);
+  const fatti = new Set((await righe("SELECT url FROM bing_inviati WHERE sito = ?", [sito])).map((r) => String(r.url)));
+  const mancanti = lista.filter((u) => !fatti.has(u));
+  let quota = await bingQuota(dom);
+  let inviati: string[] = [];
+  if (a === "bing_invia") {
+    if (quota && quota.giorno < 1) errore("La quota di oggi su Bing è finita: riprovate domani.", 429);
+    const quanti = Math.max(1, Math.min(Number(inp.quanti) || 100, 500, quota ? quota.giorno : 500));
+    inviati = mancanti.slice(0, quanti);
+    if (!inviati.length) errore(lista.length ? "Tutti i link della lista sono già stati inviati: mettete una lista nuova in private_area/bing-lista.txt." : "Lista vuota: non trovo né private_area/bing-lista.txt né la sitemap.", 400);
+    const r = await fetch(`${BING}SubmitUrlbatch?apikey=${encodeURIComponent(BING_KEY)}`, {
+      method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" },
+      body: JSON.stringify({ siteUrl: `https://${dom}/`, urlList: inviati }),
+    });
+    const risposta = await r.text();
+    if (!r.ok) { let m = risposta; try { const j = JSON.parse(risposta); m = j.Message || j.d?.Message || risposta; } catch { /* */ } errore("Bing ha rifiutato l'invio: " + t(m, 300), 502); }
+    const adesso = ora();
+    for (const u of inviati) await esegui("INSERT INTO bing_inviati (sito, url, inviato) VALUES (?, ?, ?) ON CONFLICT (sito, url) DO UPDATE SET inviato = EXCLUDED.inviato", [sito, u, adesso]);
+    quota = await bingQuota(dom) ?? quota;
+  }
+  const storico = await righe("SELECT inviato, count(*)::int AS n FROM bing_inviati WHERE sito = ? GROUP BY inviato ORDER BY inviato DESC LIMIT 15", [sito]);
+  const restano = mancanti.length - inviati.length;
+  json({ ok: true, sito, dominio: dom, fonte, in_lista: lista.length, gia_inviati: lista.length - restano, restano, quota, inviati,
+    prossimi: mancanti.slice(inviati.length, inviati.length + 10), storico });
+}
+
 let tabellaRichiesteOk = false;
 async function tabellaRichieste() {
   if (tabellaRichiesteOk) return;
