@@ -15,9 +15,9 @@
   var box = $('#tab-bing');
   box.innerHTML =
     '<div class="card" style="max-width:860px">' +
-      '<h3>Invio link a Bing</h3>' +
-      '<p class="muted small" style="margin:6px 0 14px">Mettete i link (uno per riga) in <b>private_area/bing-lista.txt</b> e pubblicate il sito. ' +
-      'Ogni clic manda a Bing i prossimi link non ancora inviati. Se il file non c\'è, usa la sitemap del sito scelto in alto.</p>' +
+      '<h3>Invio link a Bing · <span id="bg-dom"></span></h3>' +
+      '<p class="muted small" style="margin:6px 0 14px">Mettete i link (uno per riga, anche di siti diversi: vengono usati solo quelli del sito scelto in alto) in <b>private_area/bing-lista.txt</b> e pubblicate il sito. ' +
+      'Ogni clic manda a Bing i prossimi link non ancora inviati. Se nel file non ci sono link di quel sito, usa la sua sitemap. Con "Tutti i siti" lavora su Danova Stand.</p>' +
       '<div id="bg-kpi" class="mini-kpi" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px"></div>' +
       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
         '<label class="small">Quanti <input id="bg-n" type="number" min="1" max="500" value="100" style="width:80px;background:var(--page);border:1px solid var(--line-2);border-radius:8px;padding:7px;color:inherit"></label>' +
@@ -36,6 +36,7 @@
   var msg = function (t, male) { var p = $('#bg-msg'); p.hidden = !t; p.textContent = t || ''; p.style.color = male ? 'var(--bad)' : 'var(--good)'; };
   function mostra(r) {
     var q = r.quota;
+    $('#bg-dom').textContent = r.dominio || '';
     $('#bg-kpi').innerHTML = [
       ['Link in lista', NF.format(r.in_lista || 0)], ['Già inviati', NF.format(r.gia_inviati || 0)],
       ['Da inviare', NF.format(r.restano || 0)], ['Quota Bing oggi', q ? NF.format(q.giorno) : '?']

@@ -463,7 +463,8 @@ async function admin(req: Request) {
   };
   const giorno_ok = (x: string | null, def: string) => /^\d{4}-\d{2}-\d{2}$/.test(String(x ?? "")) ? String(x) : def;
 
-  if (a.startsWith("bing_")) return await adminBing(a, inp, SITO || "stand");   // scheda Bing: invio link a blocchi
+  if (a.startsWith("bing_")) return await adminBing(a, inp, SITO || "stand");
+  if (a.startsWith("google_")) return await adminGoogle(a, inp, SITO || "stand");   // scheda Google: controllo indicizzazione   // scheda Bing: invio link a blocchi
 
   if (a === "live") {
     const live = await righe(`SELECT s.id, s.ritorno, s.n_visita, s.cc, s.paese, s.regione, s.citta, s.cap, s.gps_lat, s.gps_lon, s.gps_acc, s.gps_indirizzo, s.gps_citta, s.gps_cap, s.lat, s.lon, s.canale, s.sorgente, s.ingresso, s.pagina, s.titolo,
@@ -930,6 +931,112 @@ async function adminBing(a: string, inp: Row, sito: string) {
   const restano = mancanti.length - inviati.length;
   json({ ok: true, sito, dominio: dom, fonte, in_lista: lista.length, gia_inviati: lista.length - restano, restano, quota, inviati,
     prossimi: mancanti.slice(inviati.length, inviati.length + 10), storico });
+}
+
+/* ======================= Google Search Console: controllo indicizzazione (scheda "Google" della dashboard) =======================
+   Legge la sitemap del sito scelto, controlla ogni pagina con l'API "Controllo URL" di Search Console (solo lettura:
+   Google non permette di chiedere l'indicizzazione via API) e tiene l'elenco delle pagine non ancora su Google.
+   Serve il segreto GOOGLE_SA_JSON = il file JSON della chiave di un account di servizio Google Cloud,
+   aggiunto come Proprietario della proprietà in Search Console (vedi GUIDA-SUPABASE.md). */
+const GSA: Row | null = (() => { try { return JSON.parse(Deno.env.get("GOOGLE_SA_JSON") || "null"); } catch { return null; } })();
+let gTok = { t: "", scad: 0 };
+const gProp: Record<string, string> = {};
+function b64u(x: ArrayBuffer | string) {
+  const by = typeof x === "string" ? new TextEncoder().encode(x) : new Uint8Array(x);
+  let s = ""; for (const c of by) s += String.fromCharCode(c);
+  return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+async function googleToken() {
+  if (gTok.t && gTok.scad > ora() + 120) return gTok.t;
+  if (!GSA?.private_key || !GSA?.client_email) errore("Manca la chiave di Google: in Supabase → Edge Functions → Secrets aggiungete GOOGLE_SA_JSON (vedi GUIDA-SUPABASE.md).", 500);
+  const pem = String(GSA!.private_key).replace(/-----[^-]+-----/g, "").replace(/\s+/g, "");
+  const der = Uint8Array.from(atob(pem), (c) => c.charCodeAt(0));
+  const chiave = await crypto.subtle.importKey("pkcs8", der, { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+  const adesso = ora();
+  const corpo = b64u(JSON.stringify({ alg: "RS256", typ: "JWT" })) + "." + b64u(JSON.stringify({
+    iss: GSA!.client_email, scope: "https://www.googleapis.com/auth/webmasters", aud: "https://oauth2.googleapis.com/token", iat: adesso, exp: adesso + 3600 }));
+  const sig = b64u(await crypto.subtle.sign("RSASSA-PKCS1-v1_5", chiave, new TextEncoder().encode(corpo)));
+  const r = await fetch("https://oauth2.googleapis.com/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({ grant_type: "urn:ietf:params:oauth:grant-type:jwt-bearer", assertion: corpo + "." + sig }) });
+  const j = await r.json().catch(() => ({}));
+  if (!j.access_token) errore("Google non accetta la chiave dell'account di servizio: " + t(j.error_description || j.error || r.status, 200), 502);
+  gTok = { t: j.access_token, scad: adesso + (Number(j.expires_in) || 3600) };
+  return gTok.t;
+}
+async function googleApi(metodo: string, indirizzo: string, corpo?: unknown) {
+  const r = await fetch(indirizzo, { method: metodo, headers: { Authorization: "Bearer " + await googleToken(), ...(corpo ? { "Content-Type": "application/json" } : {}) }, body: corpo ? JSON.stringify(corpo) : undefined });
+  const testo = await r.text(); let j: Row = {}; try { j = testo ? JSON.parse(testo) : {}; } catch { /* */ }
+  return { ok: r.ok, codice: r.status, j, msg: t(j?.error?.message || testo || r.status, 300) };
+}
+async function googleProprieta(dom: string) {
+  if (gProp[dom]) return gProp[dom];
+  const r = await googleApi("GET", "https://www.googleapis.com/webmasters/v3/sites");
+  if (!r.ok) errore("Search Console non risponde: " + r.msg + " (avete attivato la Google Search Console API nel progetto Google Cloud?)", 502);
+  const siti = (r.j.siteEntry || []).map((s: Row) => String(s.siteUrl));
+  const p = [`sc-domain:${dom}`, `https://${dom}/`, `https://www.${dom}/`, `http://${dom}/`].find((c) => siti.includes(c));
+  if (!p) errore(`L'account di servizio ${GSA?.client_email} non vede ${dom}: in Search Console → Impostazioni → Utenti e autorizzazioni aggiungetelo come Proprietario.`, 403);
+  return gProp[dom] = p!;
+}
+let tabellaGoogleOk = false;
+async function tabellaGoogle() {
+  if (tabellaGoogleOk) return;
+  await esegui("CREATE TABLE IF NOT EXISTS google_indice (sito text not null, url text not null, verdetto text, stato text, ultimo_crawl bigint, controllato bigint, primary key (sito, url))");
+  await esegui("ALTER TABLE google_indice ENABLE ROW LEVEL SECURITY");
+  tabellaGoogleOk = true;
+}
+async function sitemapDi(dom: string) {
+  try {
+    const r = await fetch(`https://${dom}/sitemap.xml?v=${Date.now()}`, { headers: { "Cache-Control": "no-cache" } });
+    if (r.ok) return bingFiltra(await r.text(), /<loc>\s*([^<\s]+)\s*<\/loc>/g, dom);
+  } catch { /* */ }
+  return [] as string[];
+}
+async function adminGoogle(a: string, inp: Row, sito: string) {
+  const dom = SITI[sito] || "danovastand.com";
+  await tabellaGoogle();
+  const configurato = !!(GSA?.private_key && GSA?.client_email);
+  const prop = configurato ? await googleProprieta(dom) : "";
+  const adesso = ora();
+  let messaggio = "";
+  if (a === "google_sitemap") {
+    const r = await googleApi("PUT", `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(prop)}/sitemaps/${encodeURIComponent(`https://${dom}/sitemap.xml`)}`);
+    if (!r.ok) errore("Google ha rifiutato la sitemap: " + r.msg, 502);
+    messaggio = "Sitemap reinviata a Google.";
+  }
+  const lista = await sitemapDi(dom);
+  const dati = new Map((await righe("SELECT url, verdetto, stato, ultimo_crawl, controllato FROM google_indice WHERE sito = ?", [sito])).map((r) => [String(r.url), r]));
+  let controllati = 0, fermato = "";
+  if (a === "google_controlla") {
+    if (!configurato) await googleToken();   // mostra l'errore "manca la chiave"
+    const quanti = Math.max(1, Math.min(Number(inp.quanti) || 30, 60));
+    // prima le pagine mai controllate, poi quelle non indicizzate controllate da più tempo, poi le indicizzate dopo 14 giorni
+    const coda = lista.map((u) => ({ u, d: dati.get(u) }))
+      .filter((x) => !x.d || (x.d.verdetto !== "PASS" ? Number(x.d.controllato) < adesso - 20 * 3600 : Number(x.d.controllato) < adesso - 14 * 86400))
+      .sort((x, y) => (x.d ? 1 : 0) - (y.d ? 1 : 0) || (x.d?.verdetto === "PASS" ? 1 : 0) - (y.d?.verdetto === "PASS" ? 1 : 0) || Number(x.d?.controllato || 0) - Number(y.d?.controllato || 0))
+      .slice(0, quanti).map((x) => x.u);
+    for (let i = 0; i < coda.length && !fermato; i += 5) {
+      await Promise.all(coda.slice(i, i + 5).map(async (u) => {
+        if (fermato) return;
+        const r = await googleApi("POST", "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", { inspectionUrl: u, siteUrl: prop, languageCode: "it-IT" });
+        if (!r.ok) { fermato = r.codice === 429 ? "Limite di controlli di Google raggiunto: riprovate più tardi o domani." : "Errore da Google: " + r.msg; return; }
+        const x = r.j.inspectionResult?.indexStatusResult || {};
+        const crawl = x.lastCrawlTime ? Math.floor(Date.parse(x.lastCrawlTime) / 1000) : null;
+        await esegui(`INSERT INTO google_indice (sito, url, verdetto, stato, ultimo_crawl, controllato) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT (sito, url) DO UPDATE SET verdetto = EXCLUDED.verdetto, stato = EXCLUDED.stato, ultimo_crawl = EXCLUDED.ultimo_crawl, controllato = EXCLUDED.controllato`,
+          [sito, u, t(x.verdict || "", 20), t(x.coverageState || "", 120), crawl, ora()]);
+        dati.set(u, { url: u, verdetto: x.verdict || "", stato: x.coverageState || "", ultimo_crawl: crawl, controllato: ora() });
+        controllati++;
+      }));
+    }
+  }
+  const righeL = lista.map((u) => dati.get(u)).filter(Boolean) as Row[];
+  const indicizzate = righeL.filter((r) => r.verdetto === "PASS").length;
+  const non = righeL.filter((r) => r.verdetto !== "PASS").sort((x, y) => String(x.stato).localeCompare(String(y.stato)) || String(x.url).localeCompare(String(y.url)));
+  const motivi: Record<string, number> = {}; for (const r of non) motivi[r.stato || "?"] = (motivi[r.stato || "?"] || 0) + 1;
+  const oggi = Number(await val("SELECT count(*) FROM google_indice WHERE sito = ? AND controllato > ?", [sito, adesso - 86400])) || 0;
+  json({ ok: true, sito, dominio: dom, configurato, account: GSA?.client_email || "", proprieta: prop, messaggio, controllati, fermato,
+    in_sitemap: lista.length, controllate: righeL.length, mai: lista.length - righeL.length, indicizzate, non_indicizzate: non.length, motivi,
+    controlli_24h: oggi, non: non.map((r) => ({ url: r.url, stato: r.stato, verdetto: r.verdetto, crawl: r.ultimo_crawl, controllato: r.controllato })) });
 }
 
 let tabellaRichiesteOk = false;

@@ -69,3 +69,12 @@ jobs:
           fi
           URLS=$(git diff --name-only "$BEFORE" HEAD -- '*.html' | grep -v -e '^strumenti/' -e '^_google_business/' -e '^render/' -e '^private_area/' -e '^404.html$' | sed -e 's#index\.html$##' -e 's#^#/#')
           if [ -n "$URLS" ]; then python3 strumenti/indexnow.py $URLS; else echo "Nessuna pagina cambiata"; fi
+      # Reinvia la sitemap a Google Search Console (segreto GitHub GOOGLE_SA_JSON). Se manca o fallisce il sito resta pubblicato.
+      - name: Sitemap a Google
+        continue-on-error: true
+        env:
+          GOOGLE_SA_JSON: ${{ secrets.GOOGLE_SA_JSON }}
+        run: |
+          if [ -z "$GOOGLE_SA_JSON" ]; then echo "Segreto GOOGLE_SA_JSON non impostato: salto"; exit 0; fi
+          pip install --quiet google-auth requests
+          python3 strumenti/google_sitemap.py danovastand.com

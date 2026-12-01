@@ -164,3 +164,30 @@ si faceva a mano in Bing Webmaster Tools → URL Submission.
 3. Il numero si può cambiare (fino a 500), ma non supera mai la quota giornaliera che Bing mostra nella scheda.
 
 Link mandati a mano dal sito di Bing: incollateli in "Segna come già inviati", così il pulsante non li rimanda.
+
+---
+
+## Scheda Google: quali pagine non sono ancora su Google + sitemap automatica (01/12/2026)
+
+La scheda **Google** controlla le pagine della sitemap del sito scelto in alto con l'API "Controllo URL"
+di Search Console e mostra quelle **non** ancora su Google, con il motivo e il pulsante "Apri in Search Console"
+per chiedere l'indicizzazione a mano (Google non permette di farlo via API per pagine normali).
+Limite di Google: circa 2.000 controlli al giorno per sito. Le pagine già su Google si ricontrollano dopo 14 giorni,
+le altre dopo 20 ore. Il pulsante "Reinvia la sitemap a Google" fa lo stesso di Search Console → Sitemap.
+
+**Una volta sola (vale per tutti i siti):**
+
+1. console.cloud.google.com → crea un progetto (es. `danova-search-console`).
+2. **API e servizi → Libreria** → cerca **Google Search Console API** → **Abilita**.
+3. **IAM e amministrazione → Account di servizio** → **Crea account di servizio** (nome es. `search-console`), nessun ruolo → Fine.
+4. Apri l'account creato → **Chiavi** → **Aggiungi chiave → Crea nuova chiave → JSON**: si scarica un file `.json`. Tenetelo privato.
+5. Copiate l'email dell'account (tipo `search-console@danova-search-console.iam.gserviceaccount.com`).
+6. Search Console → per **ogni** proprietà (danovastand.com, danovacostruzioni.it…) → **Impostazioni → Utenti e autorizzazioni →
+   Aggiungi utente** → incollate l'email → autorizzazione **Proprietario**.
+7. Supabase → **Edge Functions → Secrets** → `GOOGLE_SA_JSON` = tutto il contenuto del file `.json`.
+8. Ripubblicate la funzione `ds` (incollate di nuovo `2-edge-function-ds.ts` → Deploy).
+
+**Sitemap automatica dopo ogni pubblicazione:** in GitHub, nei repository `danovaallestimenti` e `danovacostruzioni`:
+**Settings → Secrets and variables → Actions → New repository secret** → nome `GOOGLE_SA_JSON`, valore = tutto il file `.json`.
+Da lì ogni push reinvia la sitemap a Google (Danova Stand: ultimo passo di `pubblica.yml`;
+Danova Costruzioni: `.github/workflows/sitemap-google.yml`). Senza il segreto il passo viene saltato, il sito si pubblica lo stesso.
