@@ -43,7 +43,7 @@
     $('#bg-prossimi').innerHTML = (r.prossimi || []).length ? r.prossimi.map(esc).join('<br>') + (r.restano > r.prossimi.length ? '<br>…' : '') : 'Nessuno: lista finita.';
     $('#bg-storico').innerHTML = (r.storico || []).length ? r.storico.map(function (s) { return dt(s.inviato) + ' · <b>' + s.n + '</b> link'; }).join('<br>') : '<span class="muted">Ancora nessuno.</span>';
     var n = Math.min(+$('#bg-n').value || 100, r.restano || 0, q ? q.giorno : 500);
-    $('#bg-invia').textContent = n ? 'Invia i prossimi ' + n + ' a Bing' : 'Niente da inviare';
+    $('#bg-invia').textContent = n ? 'Invia i prossimi ' + n + ' a Bing' : (r.restano && q && q.giorno < 1 ? 'Quota di oggi finita: riprovate domani' : 'Niente da inviare');
     $('#bg-invia').disabled = !n;
     if (r.fonte) $('#bg-kpi').title = 'Fonte: ' + r.fonte;
   }
