@@ -21,7 +21,7 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SKIP = {'.git', 'strumenti', '_google_business', 'node_modules', '.github', 'render', 'private_area'}
 
 SOCIAL = [
-    "https://www.instagram.com/danova_techh/",
+    "https://www.instagram.com/danova_group/",
     "https://www.tiktok.com/@danova.tech",
     "https://www.facebook.com/profile.php?id=61594907955699",
     "https://www.linkedin.com/company/danova-stand/",
