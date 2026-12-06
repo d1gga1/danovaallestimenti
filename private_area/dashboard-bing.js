@@ -28,6 +28,11 @@
       '<div id="bg-esito"></div>' +
       '<h3 class="mt">Prossimi in coda</h3><div id="bg-prossimi" class="small muted"></div>' +
       '<h3 class="mt">Invii fatti</h3><div id="bg-storico" class="small"></div>' +
+      '<h3 class="mt">Invio automatico ogni mattina</h3>' +
+      '<p class="muted small" style="margin:6px 0 12px">Ogni mattina alle 6:41 GitHub manda a Bing le 100 pagine successive della sitemap, anche quelle già inviate; finita la sitemap ricomincia dall\'inizio. Usa la stessa quota del pulsante qui sopra.</p>' +
+      '<div id="bg-auto-kpi" class="mini-kpi" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px"></div>' +
+      '<button id="bg-auto-ora" class="ghost">Manda ora il prossimo gruppo</button>' +
+      '<div id="bg-auto" class="small" style="margin-top:12px"></div>' +
       '<details class="mt"><summary class="small muted" style="cursor:pointer">Segna come già inviati (link mandati a mano su Bing)</summary>' +
         '<textarea id="bg-segna-t" rows="6" style="width:100%;margin-top:8px;background:var(--page);border:1px solid var(--line-2);border-radius:8px;padding:8px;color:inherit" placeholder="Incollate qui i link, uno per riga"></textarea>' +
         '<div style="display:flex;gap:10px;margin-top:8px"><button id="bg-segna" class="ghost">Segna come inviati</button><button id="bg-azzera" class="ghost" style="color:var(--bad)">Azzera lo storico</button></div>' +
@@ -47,6 +52,23 @@
     $('#bg-invia').textContent = n ? 'Invia i prossimi ' + n + ' a Bing' : (r.restano && q && q.giorno < 1 ? 'Quota di oggi finita: riprovate domani' : 'Niente da inviare');
     $('#bg-invia').disabled = !n;
     if (r.fonte) $('#bg-kpi').title = 'Fonte: ' + r.fonte;
+    mostraAuto(r.auto);
+  }
+  function mostraAuto(a) {
+    if (!a) { $('#bg-auto-kpi').innerHTML = ''; $('#bg-auto').innerHTML = '<span class="muted">Da attivare: ripubblicate la funzione ds in Supabase (vedi GUIDA-SUPABASE.md).</span>'; $('#bg-auto-ora').disabled = true; return; }
+    $('#bg-auto-ora').disabled = false;
+    var ult = a.giri[0];
+    $('#bg-auto-kpi').innerHTML = [
+      ['Pagine nel giro', a.totale ? NF.format(a.totale) : '?'],
+      ['Prossimo gruppo da', a.totale ? 'n. ' + NF.format(a.prossimo + 1) : 'n. 1'],
+      ['Ultimo invio', ult ? dt(ult.inviato) : 'ancora nessuno']
+    ].map(function (k) { return '<div><b style="font-size:18px">' + esc(k[1]) + '</b><span class="muted small" style="display:block">' + k[0] + '</span></div>'; }).join('');
+    $('#bg-auto').innerHTML = a.giri.length ? a.giri.map(function (g) {
+      var buono = g.n > 0;
+      var testa = dt(g.inviato) + ' · <b>' + g.n + '</b> link' + (buono ? ' (n. ' + (g.da + 1) + '–' + (g.da + g.n) + ' di ' + g.totale + ')' : '') +
+        ' · ' + esc(g.metodo || '—') + ' · ' + esc(g.origine) + (g.esito && g.esito !== 'ok' ? ' · <span style="color:var(' + (buono ? '--accent' : '--bad') + ')">' + esc(g.esito) + '</span>' : '');
+      return '<details style="margin:4px 0"><summary style="cursor:pointer">' + testa + '</summary><div class="muted" style="margin:6px 0 8px">' + g.urls.map(esc).join('<br>') + '</div></details>';
+    }).join('') : '<span class="muted">Ancora nessun invio automatico: il primo parte domani mattina, oppure premete il pulsante.</span>';
   }
   function carica() {
     msg('');
@@ -62,6 +84,14 @@
       $('#bg-esito').innerHTML = '<details class="mt"><summary class="small" style="cursor:pointer">Vedi i ' + r.inviati.length + ' link inviati</summary><div class="small muted" style="margin-top:6px">' + r.inviati.map(esc).join('<br>') + '</div></details>';
       mostra(r);
     }).catch(function (e) { if (e.message !== 'accesso') { msg(e.message, true); carica().then(function () { msg(e.message, true); }); } });
+  });
+  $('#bg-auto-ora').addEventListener('click', function () {
+    var b = this; b.disabled = true; b.textContent = 'Invio in corso…';
+    api('bing_auto_ora', { quanti: +$('#bg-n').value || 100 }).then(function (r) {
+      b.textContent = 'Manda ora il prossimo gruppo';
+      if (!r.ok) throw new Error(r.errore);
+      return carica().then(function () { msg('Fatto: ' + r.n + ' link inviati con ' + r.metodo + ' (n. ' + (r.da + 1) + '–' + (r.da + r.n) + ' di ' + r.totale + ').'); });
+    }).catch(function (e) { b.textContent = 'Manda ora il prossimo gruppo'; b.disabled = false; if (e.message !== 'accesso') carica().then(function () { msg(e.message, true); }); });
   });
   $('#bg-segna').addEventListener('click', function () {
     var t = $('#bg-segna-t').value; if (!t.trim()) return;

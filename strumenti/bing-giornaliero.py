@@ -8,6 +8,9 @@ Le pagine girano a rotazione: ogni giorno le 100 successive, poi si riparte dall
 gruppo del giorno si ricava dalla data.
 
 Come invia:
+  0. prima chiede alla funzione Supabase "ds" di fare il giro: cosi' ogni invio compare nella
+     scheda Bing dell'area privata (private_area/, sezione "Invio automatico ogni mattina")
+     e il punto della rotazione e' salvato li'. Se la funzione non risponde, fa da solo:
   1. se c'e' la variabile BING_API_KEY (segreto GitHub) usa l'API "Invio URL" di Bing
      Webmaster Tools: gli invii compaiono nella pagina "Invio URL" e consumano la quota
      giornaliera. Il numero di pagine si adatta da solo alla quota rimasta oggi.
@@ -44,6 +47,22 @@ def chiama(url, dati=None):
         testo = r.read().decode() or "{}"
         return r.status, testo
 
+
+SUPABASE = "https://hqodsztwzcofdsunnpxa.supabase.co/functions/v1/ds/admin?a=bing_auto"
+if API_KEY and not PROVA:
+    try:
+        _, testo = chiama(SUPABASE, {"chiave": API_KEY, "sito": "stand", "quanti": QUANTI})
+        r = json.loads(testo)
+        print("Area privata:", r.get("n"), "link inviati con", r.get("metodo") or "-", "| esito:", r.get("esito"),
+              f"| n. {r.get('da', 0) + 1} di {r.get('totale')}")
+        if r.get("ok") or "quota" in str(r.get("esito", "")).lower():
+            sys.exit(0)
+        print("La funzione non e' riuscita a inviare: provo direttamente")
+    except SystemExit:
+        raise
+    except Exception as e:
+        dettaglio = e.read().decode()[:200] if hasattr(e, "read") else ""
+        print("Funzione Supabase non disponibile (", e, dettaglio, "): invio direttamente")
 
 quanti = QUANTI
 if API_KEY and not PROVA:

@@ -191,3 +191,14 @@ le altre dopo 20 ore. Il pulsante "Reinvia la sitemap a Google" fa lo stesso di 
 **Settings → Secrets and variables → Actions → New repository secret** → nome `GOOGLE_SA_JSON`, valore = tutto il file `.json`.
 Da lì ogni push reinvia la sitemap a Google (Danova Stand: ultimo passo di `pubblica.yml`;
 Danova Costruzioni: `.github/workflows/sitemap-google.yml`). Senza il segreto il passo viene saltato, il sito si pubblica lo stesso.
+
+## Bing: invio automatico ogni mattina (6/12/2026)
+GitHub Actions (`.github/workflows/bing-giornaliero.yml`, ore 6:41) lancia `strumenti/bing-giornaliero.py`,
+che chiede alla funzione `ds` (azione `bing_auto`) di mandare a Bing le 100 pagine successive della sitemap,
+anche quelle già inviate; finita la sitemap riparte. Ogni giro finisce nella tabella `bing_auto` (si crea da sola)
+e si vede nella scheda **Bing** dell'area privata, sezione "Invio automatico ogni mattina", con il pulsante
+"Manda ora il prossimo gruppo".
+- GitHub si presenta alla funzione con la chiave Bing: il segreto GitHub `BING_API_KEY` deve essere
+  **identico** al segreto `BING_API_KEY` di Supabase. Se generate una chiave nuova, aggiornatela in tutti e due.
+- Se Bing rifiuta l'invio, la funzione ripiega su IndexNow; se la funzione non risponde, lo script invia da solo
+  (in quel caso il giro non compare nella scheda).

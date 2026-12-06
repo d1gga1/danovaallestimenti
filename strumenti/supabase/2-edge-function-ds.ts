@@ -422,6 +422,11 @@ async function admin(req: Request) {
     const scad = ora() + 3600 * CFG.admin_ore;
     return json({ ok: true, token: await firma(scad), scade: scad, siti: SITI });
   }
+  if (a === "bing_auto") {   // GitHub Actions ogni mattina (strumenti/bing-giornaliero.py): si presenta con la stessa chiave API di Bing
+    if (!BING_KEY || !uguali(String(inp.chiave ?? ""), BING_KEY)) errore("accesso", 401);
+    const s_ = SITI[String(inp.sito ?? "")] ? String(inp.sito) : "stand";
+    json(await bingAutoGiro(s_, Math.min(Number(inp.quanti) || 100, 500), "automatico"));
+  }
   if (a === "ics") return await calendarioIcs(G.get("k") || "", G.get("sito") || "");   // calendario dei lavori per il telefono (link con chiave fissa)
   if (!await autorizzato(req)) return json({ ok: false, errore: "accesso" }, 401);
   await colonneGeo();
@@ -906,6 +911,7 @@ async function adminBing(a: string, inp: Row, sito: string) {
     json({ ok: true, segnati: urls.length });
   }
   if (a === "bing_azzera") { const n = await esegui("DELETE FROM bing_inviati WHERE sito = ?", [sito]); json({ ok: true, cancellati: n }); }
+  if (a === "bing_auto_ora") json(await bingAutoGiro(sito, Math.min(Number(inp.quanti) || 100, 500), "a mano"));
   if (!BING_KEY) errore("Manca la chiave di Bing: in Supabase → Edge Functions → Secrets aggiungete BING_API_KEY (vedi GUIDA-SUPABASE.md).", 500);
   const [lista, fonte] = await bingLista(dom);
   const fatti = new Set((await righe("SELECT url FROM bing_inviati WHERE sito = ?", [sito])).map((r) => String(r.url)));
@@ -930,7 +936,79 @@ async function adminBing(a: string, inp: Row, sito: string) {
   const storico = await righe("SELECT inviato, count(*)::int AS n FROM bing_inviati WHERE sito = ? GROUP BY inviato ORDER BY inviato DESC LIMIT 15", [sito]);
   const restano = mancanti.length - inviati.length;
   json({ ok: true, sito, dominio: dom, fonte, in_lista: lista.length, gia_inviati: lista.length - restano, restano, quota, inviati,
-    prossimi: mancanti.slice(inviati.length, inviati.length + 10), storico });
+    prossimi: mancanti.slice(inviati.length, inviati.length + 10), storico, auto: await bingAutoStato(sito) });
+}
+
+/* ---------- Bing: invio automatico ogni mattina (GitHub Actions) o col pulsante "Manda ora il prossimo gruppo" ----------
+   Gira su tutta la sitemap a blocchi: ogni volta i 100 indirizzi successivi, anche quelli già inviati;
+   finita la sitemap riparte dall'inizio. Usa la quota "Invio URL" di Bing; se Bing rifiuta, ripiega su IndexNow.
+   Ogni giro è salvato nella tabella bing_auto e si vede nella scheda Bing. */
+const INDEXNOW: Record<string, string> = { "danovastand.com": "431f85a1f959c91d9e984e63689aa560" };
+let tabellaAutoOk = false;
+async function tabellaAuto() {
+  if (tabellaAutoOk) return;
+  await esegui("CREATE TABLE IF NOT EXISTS bing_auto (sito text not null, inviato bigint not null, da int, n int, totale int, metodo text, esito text, origine text, urls text)");
+  await esegui("ALTER TABLE bing_auto ENABLE ROW LEVEL SECURITY");
+  tabellaAutoOk = true;
+}
+async function bingSitemap(dom: string): Promise<string[]> {
+  try {
+    const r = await fetch(`https://${dom}/sitemap.xml?v=${Date.now()}`, { headers: { "Cache-Control": "no-cache" } });
+    if (r.ok) return bingFiltra(await r.text(), /<loc>\s*([^<\s]+)\s*<\/loc>/g, dom).filter((u) => !/\/(render|private_area)\//.test(u));
+  } catch { /* sitemap non raggiungibile */ }
+  return [];
+}
+async function bingAutoGiro(sito: string, quanti: number, origine: string) {
+  const dom = SITI[sito] || "danovastand.com";
+  await tabellaAuto();
+  const lista = await bingSitemap(dom);
+  if (!lista.length) errore("Non riesco a leggere la sitemap di " + dom + ".", 502);
+  const ult = await riga("SELECT da, n FROM bing_auto WHERE sito = ? AND n > 0 ORDER BY inviato DESC LIMIT 1", [sito]);
+  const da = ult ? (Number(ult.da) + Number(ult.n)) % lista.length : 0;
+  const quota = BING_KEY ? await bingQuota(dom) : null;
+  const n = Math.max(0, Math.min(quanti, lista.length, quota ? quota.giorno : quanti));
+  const gruppo = Array.from({ length: n }, (_, i) => lista[(da + i) % lista.length]);
+  let metodo = "", esito = "";
+  if (!n) esito = "Quota Bing di oggi già finita: riprovo domani";
+  else {
+    if (BING_KEY) {
+      try {
+        const r = await fetch(`${BING}SubmitUrlbatch?apikey=${encodeURIComponent(BING_KEY)}`, {
+          method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" },
+          body: JSON.stringify({ siteUrl: `https://${dom}/`, urlList: gruppo }),
+        });
+        const risposta = await r.text();
+        if (r.ok) { metodo = "Bing"; esito = "ok"; }
+        else { let m = risposta; try { const j = JSON.parse(risposta); m = j.Message || j.d?.Message || risposta; } catch { /* */ } esito = "Bing ha rifiutato: " + t(m, 200); }
+      } catch (e) { esito = "Bing non raggiungibile: " + t(String(e), 150); }
+    }
+    if (!metodo && INDEXNOW[dom]) {
+      try {
+        const k = INDEXNOW[dom];
+        const r = await fetch("https://api.indexnow.org/indexnow", {
+          method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" },
+          body: JSON.stringify({ host: dom, key: k, keyLocation: `https://${dom}/${k}.txt`, urlList: gruppo }),
+        });
+        if (r.ok) { metodo = "IndexNow"; esito = esito ? esito + " → inviati con IndexNow" : "ok"; }
+        else esito = (esito ? esito + " · " : "") + "IndexNow ha risposto " + r.status;
+      } catch (e) { esito = (esito ? esito + " · " : "") + "IndexNow non raggiungibile: " + t(String(e), 100); }
+    }
+  }
+  const fatti = metodo ? n : 0;   // se l'invio fallisce il prossimo giro riparte dallo stesso punto
+  await esegui("INSERT INTO bing_auto (sito, inviato, da, n, totale, metodo, esito, origine, urls) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    [sito, ora(), da, fatti, lista.length, metodo, esito, origine, gruppo.join("\n")]);
+  return { ok: !!metodo, errore: metodo ? "" : esito, da, n: fatti, totale: lista.length, metodo, esito, inviati: metodo ? gruppo : [] };
+}
+async function bingAutoStato(sito: string) {
+  await tabellaAuto();
+  const giri = await righe("SELECT inviato, da, n, totale, metodo, esito, origine, urls FROM bing_auto WHERE sito = ? ORDER BY inviato DESC LIMIT 20", [sito]);
+  const ok = giri.find((g) => Number(g.n) > 0);
+  const totale = giri.length ? Number(giri[0].totale) || 0 : 0;
+  return {
+    totale, prossimo: ok && totale ? (Number(ok.da) + Number(ok.n)) % totale : 0,
+    giri: giri.map((g) => ({ inviato: Number(g.inviato), da: Number(g.da), n: Number(g.n), totale: Number(g.totale), metodo: g.metodo || "",
+      esito: g.esito || "", origine: g.origine || "", urls: String(g.urls || "").split("\n").filter(Boolean) })),
+  };
 }
 
 /* ======================= Google Search Console: controllo indicizzazione (scheda "Google" della dashboard) =======================
