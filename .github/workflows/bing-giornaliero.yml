@@ -1,0 +1,21 @@
+# Ogni mattina manda a Bing 100 pagine della sitemap da (ri)scansionare, a rotazione
+# (anche pagine gia' inviate). Dettagli in strumenti/bing-giornaliero.py.
+# Facoltativo: segreto GitHub BING_API_KEY (Bing Webmaster Tools > Impostazioni > Accesso API)
+# per usare la quota "Invio URL"; senza segreto invia con IndexNow.
+# Si puo' lanciare anche a mano: GitHub > Actions > "Bing ogni giorno" > Run workflow.
+name: Bing ogni giorno
+on:
+  schedule:
+    - cron: "41 5 * * *"   # 06:41 ora italiana d'inverno (07:41 d'estate)
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  invia:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Invia il gruppo di pagine di oggi
+        env:
+          BING_API_KEY: ${{ secrets.BING_API_KEY }}
+        run: python3 strumenti/bing-giornaliero.py
