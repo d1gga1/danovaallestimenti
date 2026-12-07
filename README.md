@@ -255,3 +255,10 @@ Pagina aziendale: https://www.linkedin.com/company/danova-stand/ (descrizione in
 `Claude outputs/linkedin/`, fuori da git). Sul sito: `sameAs` dello schema (lista `SOCIAL` in `ottimizza-seo.py`),
 link "LinkedIn Danova Stand" nel footer accanto agli altri social e riga "Profili ufficiali" di llms.txt
 (sezione 4 di `fatti-coerenti-seo.py`). Le 42 pagine zh-hant delle fiere non hanno social nel footer: restano senza.
+
+## Fiere concluse e file interni (7/12/2026)
+- `python3 strumenti/aggiorna-fiere-concluse.py` (idempotente): **una volta al mese** e dopo `migra-da-danovatech.py`, prima di
+  `ottimizza-geo.py` e `genera-feed-e-testo.py`. Toglie le fiere finite da calendari, FAQ e dati strutturati, aggiorna il riquadro
+  "Prossime fiere" in home e collega i nomi dei calendari alle pagine fiera.
+- `genera-feed-e-testo.py`: `llms.txt` corto (da 262 a 44 KB), `llms-full.txt` solo italiano e inglese.
+- `pubblica.yml`: `Claude outputs/`, `progetti_danova_blender/` e `nuove_foto_newstand/` non vanno piu' online.

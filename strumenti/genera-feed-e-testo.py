@@ -77,9 +77,11 @@ def main():
     # ---------------------------------------------------------------- llms-full.txt
     ordine = sorted(pagine, key=lambda p: (not p['lang'].startswith('it'), p['lang'], p['loc']))
     corpo = ['# Danova Stand — testo integrale del sito', '',
-             '> Testo di tutte le pagine indicizzabili di https://danovastand.com/ , per assistenti AI e motori di ricerca. '
+             '> Testo delle pagine in italiano e in inglese di https://danovastand.com/ , per assistenti AI e motori di ricerca. '
              'Indice ragionato e informazioni principali: https://danovastand.com/llms.txt . Contatti: info@danova-tech.com, +39 388 470 6887 '
              '(telefono e WhatsApp; al telefono italiano, inglese e rumeno, per iscritto tutte le lingue).', '']
+    # solo italiano e inglese (7/12/2026): con 36 lingue il file pesava 8 MB e nessun assistente lo leggeva
+    ordine = [p for p in ordine if p['lang'][:2] in ('it', 'en')]
     for p in ordine:
         corpo += ['', '---', '', f'## {p["tit"]}', '', f'URL: {p["loc"]}', f'Lingua: {p["lang"]} · Aggiornata: {p["data"]}', '',
                   p['desc'], '', testo(p['h'])]
@@ -87,10 +89,21 @@ def main():
 
     # ---------------------------------------------------------------- llms.txt e link nel <head>
     s = open('llms.txt', encoding='utf-8').read(); s0 = s
-    riga = ('Testo completo di tutte le pagine: https://danovastand.com/llms-full.txt · '
+    riga = ('Testo completo delle pagine (italiano e inglese): https://danovastand.com/llms-full.txt · '
             'Novità (RSS): https://danovastand.com/feed.xml')
-    s = re.sub(r'\nTesto completo di tutte le pagine: [^\n]*\n', '\n', s)
+    s = re.sub(r'\nTesto completo (?:di tutte le|delle) pagine[^\n]*\n', '\n', s)
     s = s.replace('\n\n## In breve', '\n\n' + riga + '\n\n## In breve', 1)
+    # llms.txt corto (7/12/2026): si tengono le informazioni sull'azienda e "Pagine principali"; gli elenchi per lingua
+    # (da "## Italiano" in poi, 200 KB) diventano un elenco breve. L'elenco completo e' la sitemap.
+    if '\n## Italiano\n' in s:
+        sc = lambda fs: '\n'.join(f'- [{q["tit"]}]({q["loc"]}): {q["desc"]}' for q in fs)
+        it_ = lambda u: re.match(r'(allestiment|stand-fieristici|stand-(modulari|preallestiti|a-isola|chiavi)|montat|montaggio|noleggio|progettazione|rendering|ledwall|grafica|quanto-costa|contributi|calendario-fiere/|lavori/$|guide/)', u)
+        en_ = lambda u: re.match(r'en/(exhibition-stand-builder-|projects/$)', u)
+        u = lambda q: q['loc'].replace(SITE + '/', '')
+        s = s.split('\n## Italiano\n')[0].rstrip() + '\n\n## Servizi, città e guide\n\n' + sc([q for q in pagine if it_(u(q))]) \
+            + '\n\n## English pages\n\n' + sc([q for q in pagine if en_(u(q))]) \
+            + '\n\n## Tutte le pagine\n\n- Ogni fiera ha la sua pagina: https://danovastand.com/stand-<fiera>/ ; elenco in https://danovastand.com/calendario-fiere/\n' \
+              '- Elenco completo, tutte le lingue: https://danovastand.com/sitemap.xml\n'
     if s != s0: open('llms.txt', 'w', encoding='utf-8').write(s)
     tag = '<link rel="alternate" type="application/rss+xml" title="Danova Stand — novità" href="/feed.xml">'
     for f in ('index.html', 'guide/index.html', 'lavori/index.html'):
