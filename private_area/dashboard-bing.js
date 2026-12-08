@@ -48,6 +48,7 @@
       '<h3 class="mt">Invii fatti</h3><div id="bg-storico" class="small"></div>' +
       '<h3 class="mt">Invio automatico ogni mattina</h3>' +
       '<p class="muted small" style="margin:6px 0 12px">Per Danova Stand e Danova Costruzioni, ogni mattina (dalle 6:41, GitHub può tardare) partono da sole verso Bing tante pagine della sitemap quante ne permette la quota del giorno, anche quelle già inviate; finita la sitemap ricomincia dall\'inizio. Usa la stessa quota del pulsante qui sopra.</p>' +
+      '<p id="bg-sw" class="small" style="display:flex;gap:10px;align-items:center;margin:0 0 12px"><span id="bg-sw-t" role="status"></span><button id="bg-sw-b" class="ghost" hidden></button></p>' +
       '<div id="bg-auto-kpi" class="mini-kpi" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px"></div>' +
       '<button id="bg-auto-ora" class="ghost">Manda ora il prossimo gruppo</button>' +
       '<div id="bg-auto" class="small" style="margin-top:12px"></div>' +
@@ -142,7 +143,21 @@
       carica(); if (pagine) caricaPagine().catch(function () {});
     }).catch(function (e) { if (e.message !== 'accesso') msgRe(e.message, true); }).then(function () { occupato = false; contaRe(); });
   });
+  var acceso = null;
+  function mostraAcceso(a) {
+    var b = $('#bg-sw-b'); acceso = a && a.acceso;
+    b.hidden = !a || !a.previsto; b.disabled = false; b.textContent = acceso ? 'Spegni' : 'Accendi';
+    $('#bg-sw-t').innerHTML = !a || a.previsto === undefined ? '<span class="muted">Accendi/Spegni da attivare: ripubblicate la funzione ds in Supabase.</span>' :
+      !a.previsto ? '<span class="muted">Non previsto per questo sito.</span>' :
+      acceso ? '<b style="color:var(--good)">Acceso</b> · ogni giorno, tutta la quota disponibile' : '<b style="color:var(--bad)">Spento</b> · non parte nessun invio automatico';
+  }
+  $('#bg-sw-b').addEventListener('click', function () {
+    var b = this; b.disabled = true;
+    api('bing_acceso', { acceso: !acceso }).then(function (r) { if (!r.ok) throw new Error(r.errore); return carica(); })
+      .catch(function (e) { b.disabled = false; if (e.message !== 'accesso') msg(e.message, true); });
+  });
   function mostraAuto(a) {
+    mostraAcceso(a);
     if (!a) { $('#bg-auto-kpi').innerHTML = ''; $('#bg-auto').innerHTML = '<span class="muted">Da attivare: ripubblicate la funzione ds in Supabase (vedi GUIDA-SUPABASE.md).</span>'; $('#bg-auto-ora').disabled = true; return; }
     $('#bg-auto-ora').disabled = false;
     var ult = a.giri[0];

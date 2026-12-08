@@ -425,6 +425,7 @@ async function admin(req: Request) {
   if (a === "bing_auto") {   // GitHub Actions ogni mattina (strumenti/bing-giornaliero.py): si presenta con la stessa chiave API di Bing
     if (!BING_KEY || !uguali(String(inp.chiave ?? ""), BING_KEY)) errore("accesso", 401);
     const s_ = SITI[String(inp.sito ?? "")] ? String(inp.sito) : "stand";
+    if (!await bingAcceso(s_)) json({ ok: true, n: 0, da: 0, totale: 0, metodo: "", esito: "Invio automatico spento dall'area privata" });
     json(await bingAutoGiro(s_, Math.min(Number(inp.quanti) || 100, 500), "automatico"));
   }
   if (a === "ics") return await calendarioIcs(G.get("k") || "", G.get("sito") || "");   // calendario dei lavori per il telefono (link con chiave fissa)
@@ -911,6 +912,12 @@ async function adminBing(a: string, inp: Row, sito: string) {
     json({ ok: true, segnati: urls.length });
   }
   if (a === "bing_azzera") { const n = await esegui("DELETE FROM bing_inviati WHERE sito = ?", [sito]); json({ ok: true, cancellati: n }); }
+  if (a === "bing_acceso") {   // pulsante Accendi / Spegni dell'invio automatico
+    if (!BING_AUTO_SITI.includes(sito)) errore("L'invio automatico non è previsto per questo sito.", 400);
+    await tabellaAuto();
+    await esegui("INSERT INTO bing_opzioni (sito, acceso) VALUES (?, ?) ON CONFLICT (sito) DO UPDATE SET acceso = EXCLUDED.acceso", [sito, inp.acceso === true ? 1 : 0]);
+    json({ ok: true, acceso: inp.acceso === true });
+  }
   if (a === "bing_pagine") json({ ok: true, sito, pagine: await bingPagine(sito, dom) });
   if (a === "bing_reinvia") json(await bingReinvia(sito, dom, inp));
   if (a === "bing_auto_ora") json(await bingAutoGiro(sito, Math.min(Number(inp.quanti) || 100, 500), "a mano"));
@@ -1032,7 +1039,15 @@ async function tabellaAuto() {
   if (tabellaAutoOk) return;
   await esegui("CREATE TABLE IF NOT EXISTS bing_auto (sito text not null, inviato bigint not null, da int, n int, totale int, metodo text, esito text, origine text, urls text)");
   await esegui("ALTER TABLE bing_auto ENABLE ROW LEVEL SECURITY");
+  await esegui("CREATE TABLE IF NOT EXISTS bing_opzioni (sito text primary key, acceso int not null)");
+  await esegui("ALTER TABLE bing_opzioni ENABLE ROW LEVEL SECURITY");
   tabellaAutoOk = true;
+}
+const BING_AUTO_SITI = ["stand", "costruzioni"];   // gli stessi siti di strumenti/bing-giornaliero.py
+async function bingAcceso(sito: string) {   // acceso finché non si preme Spegni
+  await tabellaAuto();
+  const r = await riga("SELECT acceso FROM bing_opzioni WHERE sito = ?", [sito]);
+  return !r || Number(r.acceso) === 1;
 }
 async function bingSitemap(dom: string): Promise<string[]> {
   try {
@@ -1090,6 +1105,7 @@ async function bingAutoStato(sito: string) {
   const ok = giri.find((g) => Number(g.n) > 0);
   const totale = giri.length ? Number(giri[0].totale) || 0 : 0;
   return {
+    previsto: BING_AUTO_SITI.includes(sito), acceso: await bingAcceso(sito),
     totale, prossimo: ok && totale ? (Number(ok.da) + Number(ok.n)) % totale : 0,
     giri: giri.map((g) => ({ inviato: Number(g.inviato), da: Number(g.da), n: Number(g.n), totale: Number(g.totale), metodo: g.metodo || "",
       esito: g.esito || "", origine: g.origine || "", urls: String(g.urls || "").split("\n").filter(Boolean) })),
