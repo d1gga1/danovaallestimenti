@@ -202,3 +202,10 @@ e si vede nella scheda **Bing** dell'area privata, sezione "Invio automatico ogn
   **identico** al segreto `BING_API_KEY` di Supabase. Se generate una chiave nuova, aggiornatela in tutti e due.
 - Se Bing rifiuta l'invio, la funzione ripiega su IndexNow; se la funzione non risponde, lo script invia da solo
   (in quel caso il giro non compare nella scheda).
+
+## Bing: reinviare le pagine quando si vuole (8/12/2026)
+**Da fare una volta:** ripubblicate la funzione `ds` (incollate di nuovo `2-edge-function-ds.ts` → Deploy).
+- Finita la lista, il pulsante principale diventa **Reinvia N link a Bing** (parte da quelli fermi da più tempo).
+- **Reinvia pagine a Bing**: scegliete le pagine dalla sitemap o incollate i link, anche già inviati.
+- Finita la quota Bing del giorno, il resto parte con IndexNow (solo danovastand.com, che ha la chiave).
+- I reinvii sono nella tabella `bing_reinvii` (si crea da sola).

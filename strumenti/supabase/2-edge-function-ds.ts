@@ -911,6 +911,8 @@ async function adminBing(a: string, inp: Row, sito: string) {
     json({ ok: true, segnati: urls.length });
   }
   if (a === "bing_azzera") { const n = await esegui("DELETE FROM bing_inviati WHERE sito = ?", [sito]); json({ ok: true, cancellati: n }); }
+  if (a === "bing_pagine") json({ ok: true, sito, pagine: await bingPagine(sito, dom) });
+  if (a === "bing_reinvia") json(await bingReinvia(sito, dom, inp));
   if (a === "bing_auto_ora") json(await bingAutoGiro(sito, Math.min(Number(inp.quanti) || 100, 500), "a mano"));
   if (!BING_KEY) errore("Manca la chiave di Bing: in Supabase → Edge Functions → Secrets aggiungete BING_API_KEY (vedi GUIDA-SUPABASE.md).", 500);
   const [lista, fonte] = await bingLista(dom);
@@ -936,7 +938,88 @@ async function adminBing(a: string, inp: Row, sito: string) {
   const storico = await righe("SELECT inviato, count(*)::int AS n FROM bing_inviati WHERE sito = ? GROUP BY inviato ORDER BY inviato DESC LIMIT 15", [sito]);
   const restano = mancanti.length - inviati.length;
   json({ ok: true, sito, dominio: dom, fonte, in_lista: lista.length, gia_inviati: lista.length - restano, restano, quota, inviati,
-    prossimi: mancanti.slice(inviati.length, inviati.length + 10), storico, auto: await bingAutoStato(sito) });
+    prossimi: mancanti.slice(inviati.length, inviati.length + 10), storico, auto: await bingAutoStato(sito), reinvii: await bingReinvii(sito), indexnow: !!INDEXNOW[dom] });
+}
+
+/* ---------- Bing: reinvio di pagine già mandate, tutte le volte che si vuole ----------
+   bing_pagine: tutte le pagine (lista + sitemap) con la data dell'ultimo invio.
+   bing_reinvia: manda le pagine indicate (urls / testo) oppure, senza indicarle, le "quanti" della lista ferme da più tempo.
+   Usa la quota "Invio URL" di Bing finché c'è; quello che avanza parte con IndexNow (che avvisa Bing senza quella quota). */
+let tabellaReinviiOk = false;
+async function tabellaReinvii() {
+  if (tabellaReinviiOk) return;
+  await esegui("CREATE TABLE IF NOT EXISTS bing_reinvii (sito text not null, inviato bigint not null, n int, metodo text, esito text, urls text)");
+  await esegui("ALTER TABLE bing_reinvii ENABLE ROW LEVEL SECURITY");
+  tabellaReinviiOk = true;
+}
+async function bingReinvii(sito: string) {
+  await tabellaReinvii();
+  const rr = await righe("SELECT inviato, n, metodo, esito, urls FROM bing_reinvii WHERE sito = ? ORDER BY inviato DESC LIMIT 15", [sito]);
+  return rr.map((r) => ({ inviato: Number(r.inviato), n: Number(r.n), metodo: r.metodo || "", esito: r.esito || "", urls: String(r.urls || "").split("\n").filter(Boolean) }));
+}
+async function bingUltimi(sito: string): Promise<Map<string, number>> {   // indirizzo → data dell'ultimo invio, da qualunque pulsante
+  await tabellaReinvii(); await tabellaAuto();
+  const m = new Map<string, number>();
+  const segna = (u: string, q: number) => { if (u && q > (m.get(u) || 0)) m.set(u, q); };
+  for (const r of await righe("SELECT url, inviato FROM bing_inviati WHERE sito = ?", [sito])) segna(String(r.url), Number(r.inviato));
+  for (const tab of ["bing_auto", "bing_reinvii"])
+    for (const r of await righe(`SELECT inviato, urls FROM ${tab} WHERE sito = ? AND n > 0 ORDER BY inviato DESC LIMIT 200`, [sito]))
+      for (const u of String(r.urls || "").split("\n")) segna(u, Number(r.inviato));
+  return m;
+}
+async function bingPagine(sito: string, dom: string) {
+  const [lista] = await bingLista(dom);
+  const ultimi = await bingUltimi(sito);
+  return [...new Set([...lista, ...await bingSitemap(dom)])].map((url) => ({ url, inviato: ultimi.get(url) || 0 }));
+}
+async function bingReinvia(sito: string, dom: string, inp: Row) {
+  const [lista] = await bingLista(dom);
+  let urls: string[];
+  if (Array.isArray(inp.urls) || inp.testo) {
+    const testo = (Array.isArray(inp.urls) ? inp.urls.map(String).join("\n") : "") + "\n" + String(inp.testo ?? "");
+    urls = bingFiltra(testo, /https?:\/\/[^\s<>"',;]+/g, dom);
+    if (!urls.length) errore("Nessun link valido di " + dom + ": scrivete gli indirizzi completi, con https://", 400);
+    if (urls.length > 2000) errore("Troppi link in una volta: al massimo 2000.", 400);
+  } else {
+    const ultimi = await bingUltimi(sito);
+    urls = [...lista].sort((x, y) => (ultimi.get(x) || 0) - (ultimi.get(y) || 0)).slice(0, Math.max(1, Math.min(Number(inp.quanti) || 100, 500)));
+    if (!urls.length) errore("Lista vuota: non trovo né private_area/bing-lista.txt né la sitemap.", 400);
+  }
+  const quota = BING_KEY ? await bingQuota(dom) : null;
+  const note: string[] = [];
+  let conBing: string[] = [], conIndexNow: string[] = [];
+  const blocco = BING_KEY ? urls.slice(0, Math.min(500, quota ? quota.giorno : 500)) : [];
+  if (blocco.length) {
+    try {
+      const r = await fetch(`${BING}SubmitUrlbatch?apikey=${encodeURIComponent(BING_KEY)}`, {
+        method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ siteUrl: `https://${dom}/`, urlList: blocco }),
+      });
+      const risposta = await r.text();
+      if (r.ok) conBing = blocco;
+      else { let m = risposta; try { const j = JSON.parse(risposta); m = j.Message || j.d?.Message || risposta; } catch { /* */ } note.push("Bing ha rifiutato: " + t(m, 200)); }
+    } catch { note.push("Bing non raggiungibile"); }
+  } else if (BING_KEY) note.push("Quota Bing di oggi finita");
+  const resto = urls.slice(conBing.length), k = INDEXNOW[dom];
+  if (resto.length && k) {
+    try {
+      const r = await fetch("https://api.indexnow.org/indexnow", {
+        method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" },
+        body: JSON.stringify({ host: dom, key: k, keyLocation: `https://${dom}/${k}.txt`, urlList: resto }),
+      });
+      if (r.ok) conIndexNow = resto; else note.push("IndexNow ha risposto " + r.status);
+    } catch { note.push("IndexNow non raggiungibile"); }
+  }
+  const inviati = [...conBing, ...conIndexNow], esclusi = urls.length - inviati.length;
+  if (esclusi) note.push(esclusi + " link non inviati");
+  const metodo = [conBing.length ? conBing.length + " con Bing" : "", conIndexNow.length ? conIndexNow.length + " con IndexNow" : ""].filter(Boolean).join(" + ");
+  const esito = note.join(" · "), adesso = ora();
+  if (!inviati.length) return { ok: false, errore: esito || "Invio non riuscito" };
+  await tabellaReinvii();
+  await esegui("INSERT INTO bing_reinvii (sito, inviato, n, metodo, esito, urls) VALUES (?, ?, ?, ?, ?, ?)", [sito, adesso, inviati.length, metodo, esito, inviati.join("\n")]);
+  const inLista = new Set(lista);   // quelli della lista mai mandati prima ora risultano inviati; le date dei vecchi invii restano
+  for (const u of inviati) if (inLista.has(u)) await esegui("INSERT INTO bing_inviati (sito, url, inviato) VALUES (?, ?, ?) ON CONFLICT DO NOTHING", [sito, u, adesso]);
+  return { ok: true, n: inviati.length, metodo, esito, inviati };
 }
 
 /* ---------- Bing: invio automatico ogni mattina (GitHub Actions) o col pulsante "Manda ora il prossimo gruppo" ----------

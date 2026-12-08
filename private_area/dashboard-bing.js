@@ -1,6 +1,7 @@
 /* DANOVA STAND — dashboard · scheda Bing: un pulsante che manda a Bing i prossimi 100 link
    della lista private_area/bing-lista.txt (se manca, della sitemap), saltando quelli già inviati.
-   Il lavoro vero lo fa la funzione Supabase "ds" (azioni bing_stato, bing_invia, bing_segna, bing_azzera). */
+   Il lavoro vero lo fa la funzione Supabase "ds" (azioni bing_stato, bing_invia, bing_segna, bing_azzera).
+   Finita la lista il pulsante la reinvia; "Reinvia pagine" rimanda quelle scelte, quante volte si vuole (bing_pagine, bing_reinvia). */
 (function () {
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -12,12 +13,13 @@
     if (corpo) { opt.method = 'POST'; opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(corpo); }
     return fetch(PDADM.url('a=' + a), opt).then(function (r) { if (r.status === 401) { PDADM.esci(); throw new Error('accesso'); } return r.json(); });
   }
+  var CAMPO = 'background:var(--page);border:1px solid var(--line-2);border-radius:8px;padding:8px;color:inherit';
   var box = $('#tab-bing');
   box.innerHTML =
     '<div class="card" style="max-width:860px">' +
       '<h3>Invio link a Bing · <span id="bg-dom"></span></h3>' +
       '<p class="muted small" style="margin:6px 0 14px">Mettete i link (uno per riga, anche di siti diversi: vengono usati solo quelli del sito scelto in alto) in <b>private_area/bing-lista.txt</b> e pubblicate il sito. ' +
-      'Ogni clic manda a Bing i prossimi link non ancora inviati. Se nel file non ci sono link di quel sito, usa la sua sitemap. Con "Tutti i siti" lavora su Danova Stand.</p>' +
+      'Ogni clic manda a Bing i prossimi link non ancora inviati; quando sono finiti, il pulsante li reinvia. Se nel file non ci sono link di quel sito, usa la sua sitemap. Con "Tutti i siti" lavora su Danova Stand.</p>' +
       '<div id="bg-kpi" class="mini-kpi" style="grid-template-columns:repeat(4,1fr);margin-bottom:14px"></div>' +
       '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">' +
         '<label class="small">Quanti <input id="bg-n" type="number" min="1" max="500" value="100" style="width:80px;background:var(--page);border:1px solid var(--line-2);border-radius:8px;padding:7px;color:inherit"></label>' +
@@ -26,6 +28,22 @@
       '</div>' +
       '<p id="bg-msg" class="small" style="margin:12px 0 0" hidden></p>' +
       '<div id="bg-esito"></div>' +
+      '<h3 class="mt">Reinvia pagine a Bing</h3>' +
+      '<p class="muted small" style="margin:6px 0 10px">Rimandate le pagine che volete, anche già inviate, tutte le volte che serve. <span id="bg-re-nota"></span></p>' +
+      '<div id="bg-re">' +
+        '<button id="bg-re-apri" class="ghost">Scegli le pagine</button>' +
+        '<div id="bg-re-box" hidden>' +
+          '<div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center">' +
+            '<input id="bg-re-cerca" type="search" placeholder="Cerca (es. verona, /de/, stand-)" aria-label="Cerca una pagina" style="flex:1;min-width:200px;' + CAMPO + '">' +
+            '<button id="bg-re-tutte" class="ghost">Seleziona le trovate</button><button id="bg-re-vuota" class="ghost">Deseleziona tutto</button>' +
+          '</div>' +
+          '<div id="bg-re-lista" class="small" style="max-height:300px;overflow:auto;margin:10px 0;border:1px solid var(--line-2);border-radius:8px;padding:6px 10px"></div>' +
+        '</div>' +
+        '<textarea id="bg-re-t" rows="3" aria-label="Link da reinviare" placeholder="Oppure incollate qui i link da reinviare, uno per riga" style="display:block;width:100%;margin:10px 0;' + CAMPO + '"></textarea>' +
+        '<button id="bg-re-invia" class="btn" disabled>Reinvia a Bing</button>' +
+        '<p id="bg-re-msg" class="small" role="status" style="margin:10px 0 0" hidden></p>' +
+      '</div>' +
+      '<div id="bg-re-storico" class="small" style="margin-top:12px"></div>' +
       '<h3 class="mt">Prossimi in coda</h3><div id="bg-prossimi" class="small muted"></div>' +
       '<h3 class="mt">Invii fatti</h3><div id="bg-storico" class="small"></div>' +
       '<h3 class="mt">Invio automatico ogni mattina</h3>' +
@@ -51,9 +69,79 @@
     var n = Math.min(+$('#bg-n').value || 100, r.restano || 0, q ? q.giorno : 500);
     $('#bg-invia').textContent = n ? 'Invia i prossimi ' + n + ' a Bing' : (r.restano && q && q.giorno < 1 ? 'Quota di oggi finita: riprovate domani' : 'Niente da inviare');
     $('#bg-invia').disabled = !n;
+    var tutto = !r.restano && r.in_lista > 0 && !!r.reinvii;   // lista finita: il pulsante la reinvia
+    reinviaLista = tutto;
+    if (tutto) {
+      var m = Math.min(+$('#bg-n').value || 100, r.in_lista, 500), fermo = q && q.giorno < 1 && !r.indexnow;
+      $('#bg-invia').textContent = fermo ? 'Quota di oggi finita: riprovate domani' : 'Reinvia ' + m + ' link a Bing';
+      $('#bg-invia').disabled = !!fermo;
+    }
+    mostraReinvii(r);
     if (r.fonte) $('#bg-kpi').title = 'Fonte: ' + r.fonte;
     mostraAuto(r.auto);
   }
+  /* ---- Reinvia pagine ---- */
+  var reinviaLista = false, sitoOra = null, pagine = null, scelte = {}, occupato = false;
+  var MAX_RIGHE = 300;
+  function mostraReinvii(r) {
+    if (sitoOra !== null && sitoOra !== r.sito) { pagine = null; scelte = {}; $('#bg-re-t').value = ''; $('#bg-re-box').hidden = true; $('#bg-re-apri').hidden = false; msgRe(''); }
+    sitoOra = r.sito;
+    $('#bg-re').hidden = !r.reinvii;
+    if (!r.reinvii) { $('#bg-re-nota').textContent = ''; $('#bg-re-storico').innerHTML = '<span class="muted">Da attivare: ripubblicate la funzione ds in Supabase (vedi GUIDA-SUPABASE.md).</span>'; return; }
+    $('#bg-re-nota').textContent = r.indexnow ? 'Se la quota Bing di oggi finisce, le altre partono con IndexNow.' : 'Per questo sito vale la quota giornaliera di Bing.';
+    $('#bg-re-storico').innerHTML = r.reinvii.map(function (g) {
+      return '<details style="margin:4px 0"><summary style="cursor:pointer">' + dt(g.inviato) + ' · <b>' + g.n + '</b> link · ' + esc(g.metodo) + (g.esito ? ' · <span class="muted">' + esc(g.esito) + '</span>' : '') +
+        '</summary><div class="muted" style="margin:6px 0 8px">' + g.urls.map(esc).join('<br>') + '</div></details>';
+    }).join('');
+    contaRe();
+  }
+  function msgRe(t, male) { var p = $('#bg-re-msg'); p.hidden = !t; p.textContent = t || ''; p.style.color = male ? 'var(--bad)' : 'var(--good)'; }
+  function daReinviare() {
+    var v = {};
+    Object.keys(scelte).concat($('#bg-re-t').value.match(/https?:\/\/[^\s<>"',;]+/g) || []).forEach(function (u) { v[u] = 1; });
+    return Object.keys(v);
+  }
+  function contaRe() {
+    var n = daReinviare().length, b = $('#bg-re-invia');
+    b.disabled = occupato || !n;
+    b.textContent = occupato ? 'Invio in corso…' : n ? 'Reinvia ' + NF.format(n) + (n === 1 ? ' pagina' : ' pagine') + ' a Bing' : 'Reinvia a Bing';
+  }
+  function trovate() { var c = $('#bg-re-cerca').value.trim().toLowerCase(); return (pagine || []).filter(function (p) { return !c || p.url.toLowerCase().indexOf(c) >= 0; }); }
+  function elenco() {
+    var l = trovate();
+    $('#bg-re-lista').innerHTML = (l.length ? l.slice(0, MAX_RIGHE).map(function (p) {
+      return '<label style="display:flex;gap:8px;align-items:baseline;padding:3px 0;cursor:pointer"><input type="checkbox" data-u="' + esc(p.url) + '"' + (scelte[p.url] ? ' checked' : '') + '>' +
+        '<span style="flex:1;min-width:0;overflow-wrap:anywhere">' + esc(p.url.replace(/^https?:\/\/[^/]+/, '') || '/') + '</span><span class="muted" style="white-space:nowrap">' + (p.inviato ? dt(p.inviato) : 'mai inviata') + '</span></label>';
+    }).join('') : '<span class="muted">Nessuna pagina trovata.</span>') +
+      (l.length > MAX_RIGHE ? '<p class="muted">…e altre ' + NF.format(l.length - MAX_RIGHE) + ': usate la ricerca.</p>' : '');
+    $('#bg-re-tutte').textContent = 'Seleziona le ' + NF.format(l.length) + ' trovate';
+    contaRe();
+  }
+  function caricaPagine() {
+    var sito = sitoOra;
+    return api('bing_pagine').then(function (r) { if (!r.ok) throw new Error(r.errore); if (sito !== sitoOra) return; pagine = r.pagine; elenco(); });
+  }
+  $('#bg-re-apri').addEventListener('click', function () {
+    var b = this; b.disabled = true; b.textContent = 'Carico le pagine…'; msgRe('');
+    caricaPagine().then(function () { if (pagine) { $('#bg-re-box').hidden = false; b.hidden = true; } })
+      .catch(function (e) { if (e.message !== 'accesso') msgRe(e.message, true); })
+      .then(function () { b.disabled = false; b.textContent = 'Scegli le pagine'; });
+  });
+  $('#bg-re-cerca').addEventListener('input', elenco);
+  $('#bg-re-t').addEventListener('input', contaRe);
+  $('#bg-re-lista').addEventListener('change', function (e) { var u = e.target.dataset.u; if (!u) return; if (e.target.checked) scelte[u] = 1; else delete scelte[u]; contaRe(); });
+  $('#bg-re-tutte').addEventListener('click', function () { trovate().forEach(function (p) { scelte[p.url] = 1; }); elenco(); });
+  $('#bg-re-vuota').addEventListener('click', function () { scelte = {}; elenco(); });
+  $('#bg-re-invia').addEventListener('click', function () {
+    var urls = daReinviare(); if (!urls.length || occupato) return;
+    occupato = true; contaRe(); msgRe('');
+    api('bing_reinvia', { urls: urls }).then(function (r) {
+      if (!r.ok) throw new Error(r.errore);
+      scelte = {}; $('#bg-re-t').value = '';
+      msgRe('Fatto: ' + r.metodo + (r.esito ? ' (' + r.esito + ')' : '') + '.');
+      carica(); if (pagine) caricaPagine().catch(function () {});
+    }).catch(function (e) { if (e.message !== 'accesso') msgRe(e.message, true); }).then(function () { occupato = false; contaRe(); });
+  });
   function mostraAuto(a) {
     if (!a) { $('#bg-auto-kpi').innerHTML = ''; $('#bg-auto').innerHTML = '<span class="muted">Da attivare: ripubblicate la funzione ds in Supabase (vedi GUIDA-SUPABASE.md).</span>'; $('#bg-auto-ora').disabled = true; return; }
     $('#bg-auto-ora').disabled = false;
@@ -78,6 +166,13 @@
   $('#bg-n').addEventListener('change', carica);
   $('#bg-invia').addEventListener('click', function () {
     var b = this; b.disabled = true; b.textContent = 'Invio in corso…'; $('#bg-esito').innerHTML = '';
+    if (reinviaLista) {
+      api('bing_reinvia', { quanti: +$('#bg-n').value || 100 }).then(function (r) {
+        if (!r.ok) throw new Error(r.errore);
+        return carica().then(function () { msg('Fatto: ' + r.n + ' link reinviati (' + r.metodo + (r.esito ? ' · ' + r.esito : '') + ').'); });
+      }).catch(function (e) { if (e.message !== 'accesso') carica().then(function () { msg(e.message, true); }); });
+      return;
+    }
     api('bing_invia', { quanti: +$('#bg-n').value || 100 }).then(function (r) {
       if (!r.ok) throw new Error(r.errore);
       msg('Fatto: ' + r.inviati.length + ' link inviati a Bing.');
