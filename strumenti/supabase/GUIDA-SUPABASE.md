@@ -215,3 +215,8 @@ e si vede nella scheda **Bing** dell'area privata, sezione "Invio automatico ogn
 GitHub (`google-giornaliero.yml`) reinvia la sitemap e controlla le pagine di Danova Stand e Danova Costruzioni.
 La scheda **Google** propone 11 pagine al giorno da chiedere a mano in Search Console; premete **Fatta** dopo ognuna.
 Tabelle `google_richieste` e `google_opzioni` (si creano da sole). Serve ripubblicare la funzione `ds`.
+
+## Moduli su Supabase al posto di FormSubmit (8/12/2026)
+FormSubmit non risponde più (errore 521): i moduli di danovastand.com ora salvano direttamente in Supabase (scheda **Richieste**).
+Le parti più in alto di questa guida che citano le email di FormSubmit non valgono più.
+La funzione `ds` non va cambiata né ripubblicata.

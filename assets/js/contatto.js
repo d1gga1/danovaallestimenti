@@ -1,5 +1,6 @@
 /* Danova Tech - contatti (15/10/2026)
-   1) DTLead.send(): invia le richieste dei moduli direttamente a info@danova-tech.com (FormSubmit, senza server).
+   1) DTLead.send(): salva le richieste dei moduli su Supabase (funzione ds/richiesta, scheda "Richieste" dell'area privata).
+      8/12/2026: prima passava da FormSubmit, che non risponde piu' (errore 521).
       Se l'invio non riesce si apre il programma di posta con il messaggio gia' scritto: nessuna richiesta persa.
    2) Moduli "form.dt-lead" (box contatti in fondo alle pagine).
    3) Barra contatti fissa su smartphone: Chiama / WhatsApp / Scrivici.
@@ -7,7 +8,7 @@
 (function(){
   'use strict';
   var MAIL='info@danova-tech.com', WA='393884706887', TEL='+393884706887';
-  var ENDPOINT='https://formsubmit.co/ajax/'+MAIL;
+  var ENDPOINT='https://hqodsztwzcofdsunnpxa.supabase.co/functions/v1/ds/richiesta';
   var hl=(document.documentElement.lang||'it').toLowerCase();
   var L=hl.indexOf('zh')===0?'en':hl.slice(0,2); /* le pagine cinesi gestiscono i testi nel loro modulo */
   var TX={
@@ -70,18 +71,23 @@
     try{ if(window.fbq) window.fbq('track','Contact'); }catch(_){}
   }
 
-  /* invio email: fields = [[etichetta, valore], ...] */
+  /* invio a Supabase: fields = [[etichetta, valore], ...] */
   function send(subject, fields, replyTo){
     var _u=urg(subject, fields); subject=_u[0]; fields=_u[1];
-    var body={_subject:subject,_template:'table',_captcha:'false'};
-    fields.forEach(function(f){ if(f[1]) body[f[0]]=f[1]; });
-    var _pg=location.href.split('#')[0];   /* niente doppione se il modulo manda gia' l'indirizzo della pagina */
-    if(!fields.some(function(f){ return String(f[1]||'').indexOf(_pg)===0; })) body['Pagina']=_pg;
-    if(replyTo) body.email=replyTo;
-    return fetch(ENDPOINT,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(body)})
+    var v='', s='';   /* codici della visita (ds-live.js): servono a collegare la richiesta alla persona in dashboard */
+    try{ v=window.dsVisitatore?window.dsVisitatore():''; s=(JSON.parse(localStorage.getItem('ds_s')||'null')||{}).id||''; }catch(_){}
+    if(!v) s='';
+    var body={si:'stand', v:v, s:s, p:location.pathname, t:(document.title||'').slice(0,200), l:hl.slice(0,2),
+      oggetto:String(subject||'').slice(0,200), email:replyTo||'',
+      campi:fields.filter(function(f){ return f[1]; }).map(function(f){ return [f[0], String(f[1]).slice(0,3000)]; })};
+    var ctl=window.AbortController?new AbortController():null, tm=setTimeout(function(){ if(ctl) ctl.abort(); },15000);
+    /* text/plain: niente richiesta preliminare CORS */
+    var opt={method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body)}; if(ctl) opt.signal=ctl.signal;
+    return fetch(ENDPOINT,opt)
       .then(function(r){ return r.json(); })
-      .then(function(j){ return j && (j.success===true || j.success==='true'); })
-      .catch(function(){ return false; });
+      .then(function(j){ var ok=!!(j && j.ok===true); if(ok){ try{ localStorage.setItem('ds_rq','1'); }catch(_){} } return ok; })
+      .catch(function(){ return false; })
+      .then(function(ok){ clearTimeout(tm); return ok; });
   }
   function mailto(subject, fields){
     var _u=urg(subject, fields); subject=_u[0]; fields=_u[1];
