@@ -428,6 +428,11 @@ async function admin(req: Request) {
     if (!await bingAcceso(s_)) json({ ok: true, n: 0, da: 0, totale: 0, metodo: "", esito: "Invio automatico spento dall'area privata" });
     json(await bingAutoGiro(s_, Math.min(Number(inp.quanti) || 100, 500), "automatico"));
   }
+  if (a === "google_auto") {   // GitHub Actions ogni mattina (strumenti/google-giornaliero.py): stessa chiave di bing_auto
+    if (!BING_KEY || !uguali(String(inp.chiave ?? ""), BING_KEY)) errore("accesso", 401);
+    if (!GOOGLE_AUTO_SITI.includes(String(inp.sito ?? ""))) errore("Sito non previsto.", 400);
+    return await googleAuto(String(inp.sito), inp);
+  }
   if (a === "ics") return await calendarioIcs(G.get("k") || "", G.get("sito") || "");   // calendario dei lavori per il telefono (link con chiave fissa)
   if (!await autorizzato(req)) return json({ ok: false, errore: "accesso" }, 401);
   await colonneGeo();
@@ -1161,6 +1166,10 @@ async function tabellaGoogle() {
   if (tabellaGoogleOk) return;
   await esegui("CREATE TABLE IF NOT EXISTS google_indice (sito text not null, url text not null, verdetto text, stato text, ultimo_crawl bigint, controllato bigint, primary key (sito, url))");
   await esegui("ALTER TABLE google_indice ENABLE ROW LEVEL SECURITY");
+  await esegui("CREATE TABLE IF NOT EXISTS google_richieste (sito text not null, url text not null, fatta bigint not null, primary key (sito, url))");
+  await esegui("ALTER TABLE google_richieste ENABLE ROW LEVEL SECURITY");
+  await esegui("CREATE TABLE IF NOT EXISTS google_opzioni (sito text primary key, acceso int not null default 1, ultimo bigint, esito text)");
+  await esegui("ALTER TABLE google_opzioni ENABLE ROW LEVEL SECURITY");
   tabellaGoogleOk = true;
 }
 async function sitemapDi(dom: string) {
@@ -1170,9 +1179,50 @@ async function sitemapDi(dom: string) {
   } catch { /* */ }
   return [] as string[];
 }
+/* ---------- Google: ogni mattina controllo + sitemap, e le 11 pagine del giorno da far indicizzare a mano ---------- */
+const GOOGLE_AUTO_SITI = ["stand", "costruzioni"];   // gli stessi siti di strumenti/google-giornaliero.py
+const GOOGLE_AL_GIORNO = 11;
+// pagine per cui chiedere l'indicizzazione non serve: prima va risolto il motivo
+const GOOGLE_INUTILE = /noindex|404|robots|reindirizzament|redirect|duplicat|canonic|alternativ|non autorizzat|vietat|\b(401|403|4xx|5xx)\b/i;
+async function googleAuto(sito: string, inp: Row) {
+  await tabellaGoogle();
+  const o = await riga("SELECT acceso FROM google_opzioni WHERE sito = ?", [sito]);
+  if (o && Number(o.acceso) !== 1) json({ ok: true, spento: true, controllati: 0 });
+  try { await adminGoogle(inp.passo === "sitemap" ? "google_sitemap" : "google_controlla", { quanti: 30 }, sito); }
+  catch (e) {   // json() ed errore() arrivano qui: salvo l'esito per la scheda Google
+    if (!(e instanceof Risposta)) throw e;
+    const d = e.dati as Row;
+    await esegui("INSERT INTO google_opzioni (sito, acceso, ultimo, esito) VALUES (?, 1, ?, ?) ON CONFLICT (sito) DO UPDATE SET ultimo = EXCLUDED.ultimo, esito = EXCLUDED.esito",
+      [sito, ora(), t(d.ok ? d.fermato || "ok" : d.errore, 300)]);
+    throw d.ok ? new Risposta({ ok: true, controllati: d.controllati, fermato: d.fermato, mai: d.mai, non_indicizzate: d.non_indicizzate }) : e;
+  }
+}
+async function googleOggi(sito: string, non: Row[]) {   // fatte oggi + le prossime fino a 11; le non fatte restano per domani
+  const adesso = ora(), oggi = giornoDi(adesso);
+  const fatte = new Map((await righe("SELECT url, fatta FROM google_richieste WHERE sito = ?", [sito])).map((r) => [String(r.url), Number(r.fatta)]));
+  const diOggi = [...fatte].filter(([, f]) => giornoDi(f) === oggi).sort((x, y) => x[1] - y[1]).map(([url]) => ({ url, fatta: true, stato: "" }));
+  // mai chieste prima (quelle con l'indirizzo più corto: le più importanti), poi quelle chieste da più tempo, dopo almeno 7 giorni
+  const coda = non.filter((r) => !GOOGLE_INUTILE.test(String(r.stato)) && (fatte.get(r.url) || 0) < adesso - 7 * 86400)
+    .sort((x, y) => (fatte.get(x.url) || 0) - (fatte.get(y.url) || 0) || String(x.url).length - String(y.url).length || String(x.url).localeCompare(String(y.url)));
+  const o = await riga("SELECT acceso, ultimo, esito FROM google_opzioni WHERE sito = ?", [sito]);
+  return { previsto: GOOGLE_AUTO_SITI.includes(sito), acceso: !o || Number(o.acceso) === 1, ultimo: Number(o?.ultimo) || 0, esito: o?.esito || "", in_coda: coda.length,
+    pagine: [...diOggi, ...coda.slice(0, Math.max(0, GOOGLE_AL_GIORNO - diOggi.length)).map((r) => ({ url: r.url, fatta: false, stato: r.stato }))] };
+}
 async function adminGoogle(a: string, inp: Row, sito: string) {
   const dom = SITI[sito] || "danovastand.com";
   await tabellaGoogle();
+  if (a === "google_acceso") {
+    if (!GOOGLE_AUTO_SITI.includes(sito)) errore("L'automatico non è previsto per questo sito.", 400);
+    await esegui("INSERT INTO google_opzioni (sito, acceso) VALUES (?, ?) ON CONFLICT (sito) DO UPDATE SET acceso = EXCLUDED.acceso", [sito, inp.acceso === true ? 1 : 0]);
+    json({ ok: true });
+  }
+  if (a === "google_fatta") {
+    const [u] = bingFiltra(String(inp.url ?? ""), /https?:\/\/\S+/g, dom);
+    if (!u) errore("Link non valido.", 400);
+    if (inp.fatta === true) await esegui("INSERT INTO google_richieste (sito, url, fatta) VALUES (?, ?, ?) ON CONFLICT (sito, url) DO UPDATE SET fatta = EXCLUDED.fatta", [sito, u, ora()]);
+    else await esegui("DELETE FROM google_richieste WHERE sito = ? AND url = ?", [sito, u]);
+    json({ ok: true });
+  }
   const configurato = !!(GSA?.private_key && GSA?.client_email);
   const prop = configurato ? await googleProprieta(dom) : "";
   const adesso = ora();
@@ -1215,7 +1265,7 @@ async function adminGoogle(a: string, inp: Row, sito: string) {
   const oggi = Number(await val("SELECT count(*) FROM google_indice WHERE sito = ? AND controllato > ?", [sito, adesso - 86400])) || 0;
   json({ ok: true, sito, dominio: dom, configurato, account: GSA?.client_email || "", proprieta: prop, messaggio, controllati, fermato,
     in_sitemap: lista.length, controllate: righeL.length, mai: lista.length - righeL.length, indicizzate, non_indicizzate: non.length, motivi,
-    controlli_24h: oggi, non: non.map((r) => ({ url: r.url, stato: r.stato, verdetto: r.verdetto, crawl: r.ultimo_crawl, controllato: r.controllato })) });
+    controlli_24h: oggi, giorno: await googleOggi(sito, non), non: non.map((r) => ({ url: r.url, stato: r.stato, verdetto: r.verdetto, crawl: r.ultimo_crawl, controllato: r.controllato })) });
 }
 
 let tabellaRichiesteOk = false;

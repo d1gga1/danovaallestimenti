@@ -210,3 +210,8 @@ e si vede nella scheda **Bing** dell'area privata, sezione "Invio automatico ogn
 - Finita la quota Bing del giorno, il resto parte con IndexNow (solo danovastand.com, che ha la chiave).
 - I reinvii sono nella tabella `bing_reinvii` (si crea da sola).
 - L'invio automatico del mattino vale per Danova Stand e Danova Costruzioni. Ogni giorno usa tutta la quota Bing disponibile (massimo 500 pagine per sito).
+
+## Google: controllo automatico ogni mattina e 11 pagine del giorno (8/12/2026)
+GitHub (`google-giornaliero.yml`) reinvia la sitemap e controlla le pagine di Danova Stand e Danova Costruzioni.
+La scheda **Google** propone 11 pagine al giorno da chiedere a mano in Search Console; premete **Fatta** dopo ognuna.
+Tabelle `google_richieste` e `google_opzioni` (si creano da sole). Serve ripubblicare la funzione `ds`.

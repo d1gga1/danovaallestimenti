@@ -1,6 +1,7 @@
 /* DANOVA STAND — dashboard · scheda Google: controlla quali pagine della sitemap sono già su Google
    (API "Controllo URL" di Search Console, solo lettura) e dà l'elenco di quelle da far indicizzare a mano.
-   Il lavoro lo fa la funzione Supabase "ds" (azioni google_stato, google_controlla, google_sitemap). */
+   Il lavoro lo fa la funzione Supabase "ds" (azioni google_stato, google_controlla, google_sitemap).
+   In alto le 11 pagine del giorno da far indicizzare (google_fatta) e l'automatico del mattino (google_acceso). */
 (function () {
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -26,6 +27,12 @@
         '<button id="gg-agg" class="ghost">Aggiorna</button>' +
       '</div>' +
       '<p id="gg-msg" class="small" style="margin:12px 0 0" hidden></p>' +
+      '<h3 class="mt">Controllo automatico ogni mattina</h3>' +
+      '<p class="muted small" style="margin:6px 0 10px">Da solo controlla le pagine, reinvia la sitemap e prepara le 11 pagine del giorno.</p>' +
+      '<p class="small" style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px"><span id="gg-sw-t" role="status"></span><button id="gg-sw-b" class="ghost" hidden></button></p>' +
+      '<h3 class="mt">Da far indicizzare oggi · <span id="gg-oggi-n"></span></h3>' +
+      '<p class="muted small" style="margin:6px 0 10px">Per ogni pagina: <b>Apri in Search Console</b> → <b>Richiedi indicizzazione</b> → tornate qui e premete <b>Fatta</b>. Quelle che non fate restano per domani.</p>' +
+      '<div id="gg-oggi" class="small"></div>' +
       '<div id="gg-motivi" class="mt"></div>' +
       '<div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap" class="mt">' +
         '<h3 style="margin:0">Pagine non ancora su Google</h3>' +
@@ -47,7 +54,36 @@
           '<td style="padding:6px 0;white-space:nowrap"><a class="ghost" target="_blank" rel="noopener" href="' + esc(ispeziona(r, x.url)) + '">Apri in Search Console</a></td></tr>';
       }).join('') + '</table>';
   }
+  var acceso = null;
+  function giorno(r) {
+    var g = r.giorno, b = $('#gg-sw-b');
+    if (!g) { b.hidden = true; $('#gg-oggi-n').textContent = ''; $('#gg-oggi').innerHTML = ''; $('#gg-sw-t').innerHTML = '<span class="muted">Da attivare: ripubblicate la funzione ds in Supabase.</span>'; return; }
+    acceso = g.acceso; b.hidden = !g.previsto; b.disabled = false; b.textContent = acceso ? 'Spegni' : 'Accendi';
+    $('#gg-sw-t').innerHTML = !g.previsto ? '<span class="muted">Non previsto per questo sito.</span>' :
+      (acceso ? '<b style="color:var(--good)">Acceso</b>' : '<b style="color:var(--bad)">Spento</b>') + ' · ' +
+      (g.ultimo ? 'ultimo controllo ' + new Date(g.ultimo * 1000).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : 'ancora nessun controllo automatico') +
+      (g.esito && g.esito !== 'ok' ? ' · <span style="color:var(--bad)">' + esc(g.esito) + '</span>' : '');
+    var fatte = g.pagine.filter(function (p) { return p.fatta; }).length;
+    $('#gg-oggi-n').textContent = g.pagine.length ? fatte + ' di ' + g.pagine.length + ' fatte' : 'nessuna';
+    $('#gg-oggi').innerHTML = g.pagine.length ? '<table style="width:100%;border-collapse:collapse">' + g.pagine.map(function (p) {
+      return '<tr style="border-top:1px solid var(--line)"><td style="padding:8px 8px 8px 0;word-break:break-all' + (p.fatta ? ';opacity:.55' : '') + '">' + (p.fatta ? '✓ ' : '') + esc(p.url) + '</td>' +
+        '<td style="padding:8px" class="muted">' + esc(p.stato) + '</td>' +
+        '<td style="padding:8px 0;white-space:nowrap;text-align:right">' + (p.fatta ? '' : '<a class="ghost" target="_blank" rel="noopener" href="' + esc(ispeziona(r, p.url)) + '">Apri in Search Console</a> ') +
+        '<button class="ghost" data-u="' + esc(p.url) + '" data-f="' + (p.fatta ? 0 : 1) + '">' + (p.fatta ? 'Annulla' : 'Fatta') + '</button></td></tr>';
+    }).join('') + '</table>' : '<span class="muted">' + (r.controllate ? 'Nessuna pagina da chiedere oggi.' : 'Prima serve un controllo: premete "Controlla tutte le pagine" o aspettate domattina.') + '</span>';
+  }
+  $('#gg-oggi').addEventListener('click', function (e) {
+    var b = e.target.closest('button[data-u]'); if (!b) return; b.disabled = true;
+    api('google_fatta', { url: b.dataset.u, fatta: b.dataset.f === '1' }).then(function (r) { if (!r.ok) throw new Error(r.errore); return carica(); })
+      .catch(function (x) { b.disabled = false; if (x.message !== 'accesso') msg(x.message, true); });
+  });
+  $('#gg-sw-b').addEventListener('click', function () {
+    var b = this; b.disabled = true;
+    api('google_acceso', { acceso: !acceso }).then(function (r) { if (!r.ok) throw new Error(r.errore); return carica(); })
+      .catch(function (x) { b.disabled = false; if (x.message !== 'accesso') msg(x.message, true); });
+  });
   function mostra(r) {
+    giorno(r);
     ultimo = r;
     $('#gg-dom').textContent = r.dominio || '';
     $('#gg-kpi').innerHTML = [
