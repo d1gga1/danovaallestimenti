@@ -27,6 +27,7 @@ HOST = "danovastand.com"
 SITO = "https://" + HOST
 INDEXNOW_KEY = "431f85a1f959c91d9e984e63689aa560"
 QUANTI = int(os.environ.get("QUANTI", "100"))
+TUTTI = int(os.environ.get("QUANTI", "500"))  # alla funzione chiediamo il massimo: si ferma da sola alla quota Bing disponibile oggi
 API_KEY = os.environ.get("BING_API_KEY", "").strip()
 PROVA = "--prova" in sys.argv
 BING_API = "https://ssl.bing.com/webmaster/api.svc/json/"
@@ -49,9 +50,22 @@ def chiama(url, dati=None):
 
 
 SUPABASE = "https://hqodsztwzcofdsunnpxa.supabase.co/functions/v1/ds/admin?a=bing_auto"
+# Gli altri siti: il giro lo fa tutto la funzione Supabase (sitemap, quota e storico di quel sito).
+# Se uno fallisce si va avanti lo stesso con Danova Stand.
+for altro in ["costruzioni"] if API_KEY and not PROVA else []:
+    try:
+        _, testo = chiama(SUPABASE, {"chiave": API_KEY, "sito": altro, "quanti": TUTTI})
+        r = json.loads(testo)
+        print(f"{altro}:", r.get("n"), "link inviati con", r.get("metodo") or "-", "| esito:", r.get("esito"))
+        if not r.get("ok"):
+            print(f"::warning::Bing {altro}: {r.get('esito')}")
+    except Exception as e:
+        dettaglio = e.read().decode()[:200] if hasattr(e, "read") else ""
+        print(f"::warning::Bing {altro}: invio non riuscito ({e}) {dettaglio}")
+
 if API_KEY and not PROVA:
     try:
-        _, testo = chiama(SUPABASE, {"chiave": API_KEY, "sito": "stand", "quanti": QUANTI})
+        _, testo = chiama(SUPABASE, {"chiave": API_KEY, "sito": "stand", "quanti": TUTTI})
         r = json.loads(testo)
         print("Area privata:", r.get("n"), "link inviati con", r.get("metodo") or "-", "| esito:", r.get("esito"),
               f"| n. {r.get('da', 0) + 1} di {r.get('totale')}")

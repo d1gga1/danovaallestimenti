@@ -47,7 +47,7 @@
       '<h3 class="mt">Prossimi in coda</h3><div id="bg-prossimi" class="small muted"></div>' +
       '<h3 class="mt">Invii fatti</h3><div id="bg-storico" class="small"></div>' +
       '<h3 class="mt">Invio automatico ogni mattina</h3>' +
-      '<p class="muted small" style="margin:6px 0 12px">Ogni mattina alle 6:41 GitHub manda a Bing le 100 pagine successive della sitemap, anche quelle già inviate; finita la sitemap ricomincia dall\'inizio. Usa la stessa quota del pulsante qui sopra.</p>' +
+      '<p class="muted small" style="margin:6px 0 12px">Per Danova Stand e Danova Costruzioni, ogni mattina (dalle 6:41, GitHub può tardare) partono da sole verso Bing tante pagine della sitemap quante ne permette la quota del giorno, anche quelle già inviate; finita la sitemap ricomincia dall\'inizio. Usa la stessa quota del pulsante qui sopra.</p>' +
       '<div id="bg-auto-kpi" class="mini-kpi" style="grid-template-columns:repeat(3,1fr);margin-bottom:12px"></div>' +
       '<button id="bg-auto-ora" class="ghost">Manda ora il prossimo gruppo</button>' +
       '<div id="bg-auto" class="small" style="margin-top:12px"></div>' +

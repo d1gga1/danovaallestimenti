@@ -209,3 +209,4 @@ e si vede nella scheda **Bing** dell'area privata, sezione "Invio automatico ogn
 - **Reinvia pagine a Bing**: scegliete le pagine dalla sitemap o incollate i link, anche già inviati.
 - Finita la quota Bing del giorno, il resto parte con IndexNow (solo danovastand.com, che ha la chiave).
 - I reinvii sono nella tabella `bing_reinvii` (si crea da sola).
+- L'invio automatico del mattino vale per Danova Stand e Danova Costruzioni. Ogni giorno usa tutta la quota Bing disponibile (massimo 500 pagine per sito).

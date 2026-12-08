@@ -1049,12 +1049,14 @@ async function bingAutoGiro(sito: string, quanti: number, origine: string) {
   const ult = await riga("SELECT da, n FROM bing_auto WHERE sito = ? AND n > 0 ORDER BY inviato DESC LIMIT 1", [sito]);
   const da = ult ? (Number(ult.da) + Number(ult.n)) % lista.length : 0;
   const quota = BING_KEY ? await bingQuota(dom) : null;
-  const n = Math.max(0, Math.min(quanti, lista.length, quota ? quota.giorno : quanti));
+  const quotaFinita = !!quota && quota.giorno < 1;   // quota finita: se il sito ha la chiave IndexNow il giro parte lo stesso
+  const n = Math.max(0, Math.min(quanti, lista.length, quota && !(quotaFinita && INDEXNOW[dom]) ? quota.giorno : quanti));
   const gruppo = Array.from({ length: n }, (_, i) => lista[(da + i) % lista.length]);
   let metodo = "", esito = "";
   if (!n) esito = "Quota Bing di oggi già finita: riprovo domani";
   else {
-    if (BING_KEY) {
+    if (quotaFinita) esito = "Quota Bing di oggi finita";
+    else if (BING_KEY) {
       try {
         const r = await fetch(`${BING}SubmitUrlbatch?apikey=${encodeURIComponent(BING_KEY)}`, {
           method: "POST", headers: { "Content-Type": "application/json; charset=utf-8" },
