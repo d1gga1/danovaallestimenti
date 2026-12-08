@@ -3,16 +3,19 @@
 // Ogni sito manda il suo nome ("si") con ogni segnale; la dashboard sceglie il sito con ?sito=.
 //   /functions/v1/ds/s         → statistiche visite (riceve i segnali di /assets/js/ds-live.js)
 //   /functions/v1/ds/richiesta → copia nel database delle richieste inviate dai moduli del sito
-//                                (l'email a info@danova-tech.com continua ad arrivare da FormSubmit come prima)
+//                                + email di avviso a info@danova-tech.com (8/12/2026: al posto di FormSubmit, che non funziona piu')
 //   /functions/v1/ds/admin     → dashboard danovastand.com/private_area/: live, storico, persone, richieste, clienti & lavori
 //
 // Segreti da impostare in Supabase (Edge Functions → Secrets):
 //   ADMIN_PASSWORD  password per entrare in danovastand.com/private_area/
 //   DS_SEGRETO      una frase lunga a caso (non cambiarla dopo l'avvio)
+//   SMTP_PASSWORD   password della casella info@danova-tech.com (Aruba): serve a spedire l'email di ogni richiesta
+//   SMTP_UTENTE, SMTP_SERVER, MAIL_A  facoltativi: altra casella che spedisce, altro server, altro destinatario
 //   IPINFO_TOKEN    facoltativo: posizione dei visitatori più precisa (ipinfo.io, piano gratuito)
 // SUPABASE_DB_URL è già fornito da Supabase.
 
 import postgres from "npm:postgres@3.4.4";
+import nodemailer from "npm:nodemailer@6.9.16";
 
 /* ======================= impostazioni ======================= */
 /* i siti collegati: nome breve → dominio */
@@ -1329,7 +1332,59 @@ async function richiesta(req: Request) {
       [sid, vid, adesso, giornoDi(adesso), oraDi(adesso), "richiesta", t((col.fiera ? col.fiera + " · " : "") + (col.azienda || col.nome || ""), 200), percorso, t(inp.t, 200), sito]);
     await esegui("UPDATE sessioni SET azioni = COALESCE(azioni,0) + 1, ultimo = ? WHERE id = ?", [adesso, sid]);
   }
+  // testo con gli a capo originali (t() li toglie)
+  const grezzo = (v: string) => { for (const c of inp.campi) if (Array.isArray(c) && t(c[1], 3000) === v) return String(c[1]).slice(0, 3000); return v; };
+  if (col.messaggio) col.messaggio = grezzo(col.messaggio);
+  await in_background(avvisaEmail(sito, percorso, t(inp.oggetto, 200), t(inp.l, 10), rif, col, campi));
   return new Risposta({ ok: true, id });
+}
+
+/* ======================= email di avviso per ogni richiesta ======================= */
+const MARCHI: Record<string, string> = { stand: "Danova Stand", costruzioni: "Danova Costruzioni", tech: "Danova Tech", newstand: "Newstands" };
+function emailRichiesta(sito: string, percorso: string, oggetto: string, lingua: string, rif: string, col: Row, campi: string[][]) {
+  const marca = MARCHI[sito] || MARCHI.stand, dom = SITI[sito] || SITI.stand;
+  const newsletter = /newsletter/i.test(oggetto);
+  const chi = t(col.nome || col.azienda || col.email || col.telefono, 80);
+  const titolo = (newsletter ? "Nuova iscrizione newsletter dal sito " : "Nuova richiesta di preventivo dal sito ") + marca + " — " + chi;
+  const righeE: [string, string, string?][] = [];
+  const metti = (k: string, v: unknown, link = "") => { if (v) righeE.push([k, String(v), link]); };
+  metti("Nome", col.nome); metti("Azienda", col.azienda);
+  metti("Email", col.email, col.email ? "mailto:" + col.email : "");
+  metti("Telefono", col.telefono, col.telefono ? "tel:" + String(col.telefono).replace(/[^\d+]/g, "") : "");
+  metti("Fiera", col.fiera);
+  for (const [k, v] of campi) metti(k, v);
+  metti("Inizio lavori", col.urgenza); metti("Messaggio", col.messaggio);
+  metti("Pagina", percorso, "https://" + dom + percorso); metti("Lingua", lingua); metti("Rif.", rif);
+  const F = "font-family:Arial,Helvetica,sans-serif;";
+  const tab = righeE.map(([k, v, l]) => `<tr><td valign="top" style="${F}font-size:14px;color:#6b6b6b;padding:9px 16px 9px 0;border-bottom:1px solid #e8e6e1;width:96px">${h(k)}</td>`
+    + `<td valign="top" style="${F}font-size:14px;line-height:1.45;font-weight:bold;color:#111;padding:9px 0;border-bottom:1px solid #e8e6e1;word-break:break-word">`
+    + (l ? `<a href="${h(l)}" style="color:#0b57d0">${h(v)}</a>` : h(v).replace(/\r?\n/g, "<br>")) + "</td></tr>").join("");
+  const wa = String(col.telefono || "").replace(/\D/g, "").replace(/^00/, "");
+  const numeroWa = /^(\+|00)/.test(String(col.telefono || "").trim()) ? wa : (/^3\d{8,9}$/.test(wa) ? "39" + wa : "");
+  const bottone = (u: string, x: string, bg: string, c: string) => `<a href="${h(u)}" style="${F}display:inline-block;background:${bg};color:${c};font-size:14px;font-weight:bold;text-decoration:none;padding:11px 18px;border-radius:8px;margin:0 8px 8px 0">${x}</a>`;
+  const logo = sito === "newstand" ? "" : `<td style="padding-right:14px"><img src="https://danovastand.com/assets/img/icon-192.png" width="64" height="64" alt="" style="display:block;border:0;border-radius:12px"></td>`;
+  const html = `<!DOCTYPE html><html lang="it"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"></head><body style="margin:0;background:#f1f0ec">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f1f0ec"><tr><td align="center" style="padding:24px 10px">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:540px;background:#fff;border-radius:16px;border-top:6px solid #FFC93C">
+<tr><td style="padding:28px 28px 0"><table role="presentation" cellpadding="0" cellspacing="0"><tr>${logo}<td style="${F}font-size:21px;font-weight:bold;color:#111">${h(marca)}</td></tr></table></td></tr>
+<tr><td style="padding:22px 28px 10px;font-family:Georgia,'Times New Roman',serif;font-size:24px;line-height:1.25;color:#111">${h(titolo)}</td></tr>
+<tr><td style="padding:0 28px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${tab}</table></td></tr>
+<tr><td style="padding:22px 28px 6px">${numeroWa ? bottone("https://wa.me/" + numeroWa, "WhatsApp", "#1f8f4e", "#fff") : ""}${bottone("https://danovastand.com/private_area/", "Area privata", "#FFC93C", "#111")}</td></tr>
+${col.email ? `<tr><td style="${F}font-size:14px;color:#6b6b6b;padding:4px 28px 24px">Per rispondere al cliente basta rispondere a questa email.</td></tr>` : ""}
+<tr><td style="${F}font-size:12px;line-height:1.6;color:#8a8a8a;padding:18px 28px 24px;border-top:1px solid #e8e6e1">${sito === "stand" ? "Danova Stand, un marchio di Danova Tech · Via Rigole 48, 31040 Mansuè (TV) · P.IVA 05369890263<br>+39 388 470 6887 · " : ""}${CFG.contatto} · <a href="https://${dom}/" style="color:#8a8a8a">${dom}</a></td></tr>
+</table></td></tr></table></body></html>`;
+  const text = titolo + "\n\n" + righeE.map(([k, v, l]) => k + ": " + (k === "Pagina" ? l : v)).join("\n");
+  return { marca, titolo, html, text };
+}
+async function avvisaEmail(sito: string, percorso: string, oggetto: string, lingua: string, rif: string, col: Row, campi: string[][]) {
+  const pass = Deno.env.get("SMTP_PASSWORD") || "";
+  if (!pass) { console.error("email: manca il segreto SMTP_PASSWORD, la richiesta e' solo nel database"); return; }
+  const utente = Deno.env.get("SMTP_UTENTE") || CFG.contatto;
+  const m = emailRichiesta(sito, percorso, oggetto, lingua, rif, col, campi);
+  const posta = nodemailer.createTransport({ host: Deno.env.get("SMTP_SERVER") || "smtps.aruba.it", port: 465, secure: true,
+    auth: { user: utente, pass }, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000 });
+  await posta.sendMail({ from: { name: m.marca, address: utente }, to: Deno.env.get("MAIL_A") || CFG.contatto,
+    ...(col.email ? { replyTo: String(col.email) } : {}), subject: m.titolo, html: m.html, text: m.text });
 }
 
 

@@ -219,4 +219,7 @@ Tabelle `google_richieste` e `google_opzioni` (si creano da sole). Serve ripubbl
 ## Moduli su Supabase al posto di FormSubmit (8/12/2026)
 FormSubmit non risponde più (errore 521): i moduli di danovastand.com ora salvano direttamente in Supabase (scheda **Richieste**).
 Le parti più in alto di questa guida che citano le email di FormSubmit non valgono più.
-La funzione `ds` non va cambiata né ripubblicata.
+A ogni richiesta la funzione manda anche un'email a info@danova-tech.com. **Da fare una volta:**
+1. Supabase → **Edge Functions → Secrets** → `SMTP_PASSWORD` = password della casella info@danova-tech.com (Aruba).
+2. Ripubblicate la funzione `ds` (incollate tutto `2-edge-function-ds.ts` → Deploy). "Verify JWT" resta disattivato.
+Se l'email non arriva: Edge Functions → `ds` → **Logs**, cercate `background` o `email`.
