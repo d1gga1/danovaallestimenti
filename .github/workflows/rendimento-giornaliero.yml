@@ -1,0 +1,21 @@
+# Ogni mattina legge il rendimento di Danova Stand e Danova Costruzioni su Bing e Google
+# (pagine da migliorare, cali, errori, pagine uscite, doppioni) e manda le email:
+# subito se c'e' un problema nuovo, il lunedi' il riepilogo della settimana. Dettagli in strumenti/rendimento-giornaliero.py.
+# Si puo' lanciare anche a mano: GitHub > Actions > "Rendimento Google e Bing" > Run workflow.
+name: Rendimento Google e Bing
+on:
+  schedule:
+    - cron: "3 6 * * *"   # 07:03 ora italiana d'inverno (08:03 d'estate)
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  rendimento:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rendimento e avvisi
+        env:
+          BING_API_KEY: ${{ secrets.BING_API_KEY }}
+        run: python3 -u strumenti/rendimento-giornaliero.py

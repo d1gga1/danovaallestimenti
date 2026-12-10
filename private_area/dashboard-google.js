@@ -1,7 +1,8 @@
 /* DANOVA STAND — dashboard · scheda Google: controlla quali pagine della sitemap sono già su Google
    (API "Controllo URL" di Search Console, solo lettura) e dà l'elenco di quelle da far indicizzare a mano.
    Il lavoro lo fa la funzione Supabase "ds" (azioni google_stato, google_controlla, google_sitemap).
-   In alto le 11 pagine del giorno da far indicizzare (google_fatta) e l'automatico del mattino (google_acceso). */
+   In alto le 11 pagine del giorno da far indicizzare (google_fatta) e l'automatico del mattino (google_acceso).
+   In fondo "Rendimento su Google" (10/12/2026): occasioni per Paese, cali, doppioni, pagine uscite (google_rend, google_rend_*). */
 (function () {
   'use strict';
   var $ = function (s, r) { return (r || document).querySelector(s); };
@@ -125,7 +126,60 @@
     var b = this; b.disabled = true;
     api('google_sitemap', {}).then(function (r) { if (!r.ok) throw new Error(r.errore); mostra(r); msg(r.messaggio); }).catch(function (e) { msg(e.message, true); }).then(function () { b.disabled = false; });
   });
-  function apri(t) { if (t === 'google' && !lavora) carica(); }
+  /* ---------- Rendimento su Google: occasioni, cali, doppioni, marchio (10/12/2026, come su Pan.door.a) ---------- */
+  $('#tab-google').insertAdjacentHTML('beforeend',
+    '<div class="card mt">' +
+      '<h3>Rendimento su Google · <span id="gr-dom"></span></h3>' +
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:8px"><span id="gr-t" class="small"></span><button id="gr-auto" class="ghost" hidden></button></div>' +
+      '<div style="display:flex;gap:10px;flex-wrap:wrap;margin-top:10px"><button id="gr-agg" class="btn">Aggiorna i dati</button></div>' +
+      '<p id="gr-msg" class="small" style="margin:12px 0 0" role="status" hidden></p><div id="gr-dati"></div>' +
+    '</div>');
+  var gr = null, grPaese = '', dq = function (t) { return new Date(t * 1000).toLocaleString('it-IT', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }); };
+  var NOMI_P = (function () { try { return new Intl.DisplayNames(['it'], { type: 'region' }); } catch (e) { return null; } })();
+  var ISO3 = { ita: 'IT', deu: 'DE', fra: 'FR', esp: 'ES', aut: 'AT', che: 'CH', gbr: 'GB', usa: 'US', nld: 'NL', bel: 'BE', pol: 'PL', prt: 'PT', rou: 'RO', svn: 'SI', hrv: 'HR', alb: 'AL', srb: 'RS', grc: 'GR', cze: 'CZ', svk: 'SK', hun: 'HU', bgr: 'BG', tur: 'TR', are: 'AE', sau: 'SA', chn: 'CN', swe: 'SE', dnk: 'DK', nor: 'NO', fin: 'FI', est: 'EE', ltu: 'LT', lva: 'LV', ind: 'IN', jpn: 'JP', kor: 'KR', rus: 'RU', ukr: 'UA', bra: 'BR', can: 'CA', aus: 'AU', isr: 'IL', irn: 'IR', pak: 'PK', bgd: 'BD', idn: 'ID', mys: 'MY', tha: 'TH', vnm: 'VN', tun: 'TN', mar: 'MA', egy: 'EG', qat: 'QA', lux: 'LU', irl: 'IE', mex: 'MX' };
+  var paese = function (p) { p = String(p || '').toLowerCase(); if (p === 'zzz' || !p) return 'Paese non noto'; try { if (ISO3[p] && NOMI_P) return NOMI_P.of(ISO3[p]); } catch (e) {} return p.toUpperCase(); };
+  var grMsg = function (t, male) { var p = $('#gr-msg'); p.hidden = !t; p.textContent = t || ''; p.style.color = male ? 'var(--bad)' : 'var(--good)'; };
+  function grLink(u) { var n = esc(u.replace(/^https?:\/\/[^/]+/, '') || '/'); return /^https?:\/\//.test(u) ? '<a target="_blank" rel="noopener" style="color:inherit" href="' + esc(u) + '"><b>' + n + '</b></a>' : n; }
+  function grRiga(testa, sotto) { return '<div style="border-top:1px solid var(--line);padding:8px 0;word-break:break-word">' + testa + '<span class="muted" style="display:block">' + sotto + '</span></div>'; }
+  function grSez(t, voci, vuoto) { return '<h3 class="mt">' + t + '</h3><div class="small" style="margin-top:6px;max-height:50vh;overflow:auto">' + (voci.join('') || '<span class="muted">' + vuoto + '</span>') + '</div>'; }
+  function grOcc() {
+    var v = gr.dati.occasioni.filter(function (o) { return !grPaese || o.paese === grPaese; }).slice(0, grPaese ? 10 : 20);
+    $('#gr-occ').innerHTML = v.map(function (o) { return grRiga(grLink(o.url), esc(paese(o.paese)) + ' · posizione ' + NF.format(o.pos) + ' · vista ' + NF.format(o.viste) + ' volte · ' + NF.format(o.clic) + ' clic in 28 giorni<br>' + esc(o.cosa) + (o.ricerche.length ? '<br>Ricerche: ' + esc(o.ricerche.join(', ')) : '')); }).join('') || '<span class="muted">Nessuna con abbastanza dati.</span>';
+  }
+  function grMostra(r) {
+    if (!r.rendimento) { $('#gr-t').textContent = 'Da attivare: ripubblicate la funzione ds in Supabase (vedi GUIDA-SUPABASE.md).'; $('#gr-agg').disabled = true; return; }
+    gr = r;
+    $('#gr-dom').textContent = r.dominio || '';
+    $('#gr-t').innerHTML = !r.previsto ? '<span class="muted">Controllo automatico non previsto per questo sito: i dati si leggono con "Aggiorna i dati".</span>' :
+      (r.acceso ? '<b style="color:var(--good)">Acceso</b>' : '<b>Spento</b>') + ' · ogni mattina verso le 7 per Google e Bing insieme (stesso interruttore della scheda Bing); email a ' + esc(r.email) + ' il lunedì e quando una pagina esce da Google';
+    $('#gr-auto').hidden = !r.previsto; $('#gr-auto').textContent = r.acceso ? 'Spegni' : 'Accendi';
+    grMsg(r.esito || r.messaggio, !!r.esito);
+    var d = r.dati; if (!d) { $('#gr-dati').innerHTML = '<p class="small muted mt">Nessun dato: premete "Aggiorna i dati".</p>'; return; }
+    var m = d.marchio, mp = d.marchio_prima, prima = function (x) { return x == null ? '' : ' (prima ' + NF.format(x) + ')'; }, marca = esc(r.marca || 'Danova');
+    var paesi = d.occasioni.map(function (o) { return o.paese; }).filter(function (p, i, a) { return a.indexOf(p) === i; });
+    if (paesi.indexOf(grPaese) < 0) grPaese = '';
+    $('#gr-dati').innerHTML = '<p class="small muted" style="margin:12px 0">Letti il ' + dq(r.quando) + '</p>' +
+      '<div class="mini-kpi" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">' + [
+        ['Clic in 7 giorni' + prima(d.prima.clic), d.adesso.clic], ['Visualizzazioni in 7 giorni' + prima(d.prima.viste), d.adesso.viste],
+        ['Clic da chi non cercava ' + marca + ', 28 giorni' + prima(mp && mp.nuovi) + (m.stima ? ' · stima' : ''), m.nuovi], ['Clic da chi cercava ' + marca + ', 28 giorni' + prima(mp && mp.marchio) + (m.stima ? ' · stima' : ''), m.marchio]
+      ].map(function (k) { return '<div><b>' + NF.format(k[1]) + '</b><span class="muted small" style="display:block">' + k[0] + '</span></div>'; }).join('') + '</div>' +
+      '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap" class="mt"><h3 style="margin:0">Pagine da migliorare</h3><select id="gr-paese" aria-label="Paese" style="' + inp + '"><option value="">Tutti i Paesi</option>' + paesi.map(function (p) { return '<option value="' + esc(p) + '"' + (p === grPaese ? ' selected' : '') + '>' + esc(paese(p)) + '</option>'; }).join('') + '</select></div>' +
+      '<div id="gr-occ" class="small" style="margin-top:6px;max-height:50vh;overflow:auto"></div>' +
+      grSez('Pagine doppione' + (d.n_doppioni > d.doppioni.length ? ' (prime ' + d.doppioni.length + ' su ' + NF.format(d.n_doppioni) + ')' : ''), d.doppioni.map(function (x) {
+        return grRiga('<b>"' + esc(x.ricerca) + '"</b> · ' + esc(paese(x.paese)), x.pagine.map(function (p, i) { return grLink(p.url) + ' · posizione ' + NF.format(p.pos) + ' · ' + NF.format(p.clic) + ' clic' + (i ? '' : ' · <b>la più forte</b>'); }).join('<br>')); }), 'Nessuna pagina si fa concorrenza.') +
+      grSez('Pagine uscite da Google', r.uscite.map(function (u) { return grRiga(grLink(u.url), esc(u.stato)); }), 'Nessuna rilevata.') +
+      grSez('Pagine in calo', d.cali.map(function (c) { return grRiga(grLink(c.url), esc(c.testo)); }), 'Nessun calo importante.');
+    grOcc();
+  }
+  $('#gr-dati').addEventListener('change', function (e) { if (e.target.id === 'gr-paese') { grPaese = e.target.value; grOcc(); } });
+  function grApi(a, corpo, b, attesa) {
+    var testo = b && b.textContent; if (b) { b.disabled = true; if (attesa) b.textContent = attesa; }
+    var fine = function () { if (b) { b.disabled = false; if (attesa) b.textContent = testo; } };
+    return api(a, corpo).then(function (r) { if (!r.ok) throw new Error(r.errore); fine(); grMostra(r); }).catch(function (e) { fine(); if (e.message !== 'accesso') grMsg(e.message, true); });
+  }
+  $('#gr-agg').addEventListener('click', function () { grApi('google_rend_aggiorna', {}, this, 'Leggo i dati…'); });
+  $('#gr-auto').addEventListener('click', function () { grApi('google_rend_auto', { acceso: !(gr && gr.acceso) }, this); });   // stesso interruttore della scheda Bing
+  function apri(t) { if (t === 'google' && !lavora) { carica(); grApi('google_rend'); } }
   document.addEventListener('pd-tab', function (e) { apri(e.detail); });
   var att = $('.tabs button.on'); if (att) apri(att.dataset.tab);
 })();

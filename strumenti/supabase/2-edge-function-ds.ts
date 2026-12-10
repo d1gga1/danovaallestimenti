@@ -4,13 +4,15 @@
 //   /functions/v1/ds/s         → statistiche visite (riceve i segnali di /assets/js/ds-live.js)
 //   /functions/v1/ds/richiesta → copia nel database delle richieste inviate dai moduli del sito
 //                                + email di avviso a info@danova-tech.com (8/12/2026: al posto di FormSubmit, che non funziona piu')
-//   /functions/v1/ds/admin     → dashboard danovastand.com/private_area/: live, storico, persone, richieste, clienti & lavori
+//   /functions/v1/ds/admin     → dashboard danovastand.com/private_area/: live, storico, persone, richieste, clienti & lavori,
+//                                Bing, Google e il loro rendimento (10/12/2026: email il lunedì e quando c'è un problema nuovo)
 //
 // Segreti da impostare in Supabase (Edge Functions → Secrets):
 //   ADMIN_PASSWORD  password per entrare in danovastand.com/private_area/
 //   DS_SEGRETO      una frase lunga a caso (non cambiarla dopo l'avvio)
 //   SMTP_PASSWORD   password della casella info@danova-tech.com (Aruba): serve a spedire l'email di ogni richiesta
 //   SMTP_UTENTE, SMTP_SERVER, MAIL_A  facoltativi: altra casella che spedisce, altro server, altro destinatario
+//   REND_MAIL_A     facoltativo: chi riceve le email di Google e Bing (se manca MAIL_A, poi info@danova-tech.com)
 //   IPINFO_TOKEN    facoltativo: posizione dei visitatori più precisa (ipinfo.io, piano gratuito)
 // SUPABASE_DB_URL è già fornito da Supabase.
 
@@ -436,6 +438,10 @@ async function admin(req: Request) {
     if (!GOOGLE_AUTO_SITI.includes(String(inp.sito ?? ""))) errore("Sito non previsto.", 400);
     return await googleAuto(String(inp.sito), inp);
   }
+  if (a === "rend_auto") {   // GitHub Actions ogni mattina (strumenti/rendimento-giornaliero.py): stessa chiave di bing_auto
+    if (!BING_KEY || !uguali(String(inp.chiave ?? ""), BING_KEY)) errore("accesso", 401);
+    return await rendCron(String(inp.sito ?? ""), inp.ultimo === true);
+  }
   if (a === "ics") return await calendarioIcs(G.get("k") || "", G.get("sito") || "");   // calendario dei lavori per il telefono (link con chiave fissa)
   if (!await autorizzato(req)) return json({ ok: false, errore: "accesso" }, 401);
   await colonneGeo();
@@ -477,6 +483,7 @@ async function admin(req: Request) {
   };
   const giorno_ok = (x: string | null, def: string) => /^\d{4}-\d{2}-\d{2}$/.test(String(x ?? "")) ? String(x) : def;
 
+  if (a.startsWith("bing_rend") || a.startsWith("google_rend")) return await adminRendimento(a, inp, SITO || "stand");   // rendimento su Bing e Google (10/12/2026)
   if (a.startsWith("bing_")) return await adminBing(a, inp, SITO || "stand");
   if (a.startsWith("google_")) return await adminGoogle(a, inp, SITO || "stand");   // scheda Google: controllo indicizzazione   // scheda Bing: invio link a blocchi
 
@@ -1246,20 +1253,7 @@ async function adminGoogle(a: string, inp: Row, sito: string) {
       .filter((x) => !x.d || (x.d.verdetto !== "PASS" ? Number(x.d.controllato) < adesso - 20 * 3600 : Number(x.d.controllato) < adesso - 14 * 86400))
       .sort((x, y) => (x.d ? 1 : 0) - (y.d ? 1 : 0) || (x.d?.verdetto === "PASS" ? 1 : 0) - (y.d?.verdetto === "PASS" ? 1 : 0) || Number(x.d?.controllato || 0) - Number(y.d?.controllato || 0))
       .slice(0, quanti).map((x) => x.u);
-    for (let i = 0; i < coda.length && !fermato; i += 5) {
-      await Promise.all(coda.slice(i, i + 5).map(async (u) => {
-        if (fermato) return;
-        const r = await googleApi("POST", "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", { inspectionUrl: u, siteUrl: prop, languageCode: "it-IT" });
-        if (!r.ok) { fermato = r.codice === 429 ? "Limite di controlli di Google raggiunto: riprovate più tardi o domani." : "Errore da Google: " + r.msg; return; }
-        const x = r.j.inspectionResult?.indexStatusResult || {};
-        const crawl = x.lastCrawlTime ? Math.floor(Date.parse(x.lastCrawlTime) / 1000) : null;
-        await esegui(`INSERT INTO google_indice (sito, url, verdetto, stato, ultimo_crawl, controllato) VALUES (?, ?, ?, ?, ?, ?)
-          ON CONFLICT (sito, url) DO UPDATE SET verdetto = EXCLUDED.verdetto, stato = EXCLUDED.stato, ultimo_crawl = EXCLUDED.ultimo_crawl, controllato = EXCLUDED.controllato`,
-          [sito, u, t(x.verdict || "", 20), t(x.coverageState || "", 120), crawl, ora()]);
-        dati.set(u, { url: u, verdetto: x.verdict || "", stato: x.coverageState || "", ultimo_crawl: crawl, controllato: ora() });
-        controllati++;
-      }));
-    }
+    ({ controllati, fermato } = await googleIspeziona(sito, prop, coda, dati));   // segna anche le pagine uscite da Google
   }
   const righeL = lista.map((u) => dati.get(u)).filter(Boolean) as Row[];
   const indicizzate = righeL.filter((r) => r.verdetto === "PASS").length;
@@ -1269,6 +1263,355 @@ async function adminGoogle(a: string, inp: Row, sito: string) {
   json({ ok: true, sito, dominio: dom, configurato, account: GSA?.client_email || "", proprieta: prop, messaggio, controllati, fermato,
     in_sitemap: lista.length, controllate: righeL.length, mai: lista.length - righeL.length, indicizzate, non_indicizzate: non.length, motivi,
     controlli_24h: oggi, giorno: await googleOggi(sito, non), non: non.map((r) => ({ url: r.url, stato: r.stato, verdetto: r.verdetto, crawl: r.ultimo_crawl, controllato: r.controllato })) });
+}
+
+/* ======================= Rendimento su Bing e Google — 10/12/2026 (come su Pan.door.a, per ogni sito) =======================
+   Ogni mattina (GitHub Actions, strumenti/rendimento-giornaliero.py, azione rend_auto) per Danova Stand e Danova Costruzioni:
+   legge Bing Webmaster Tools e Search Console; email subito se su Bing spuntano errori nuovi o se una pagina esce da Google;
+   il lunedì un'email di riepilogo per sito (pagine da migliorare, cali, doppioni, marchio). Le email vanno a REND_MAIL_A
+   (se manca, MAIL_A, se manca info@danova-tech.com) e partono con la stessa casella delle richieste (SMTP_PASSWORD). */
+const REND_SITI = ["stand", "costruzioni"];   // gli stessi di strumenti/rendimento-giornaliero.py
+const rendMail = () => Deno.env.get("REND_MAIL_A") || Deno.env.get("MAIL_A") || CFG.contatto;
+const MARCHIO_RE: Record<string, RegExp> = { stand: /d[a@]n+[o0]v+a/i, costruzioni: /d[a@]n+[o0]v+a/i, tech: /d[a@]n+[o0]v+a/i, newstand: /new\s*-?\s*stands?/i };
+const AREA = "https://danovastand.com/private_area/";
+let tabelleRendOk = false;
+async function tabelleRend() {
+  if (tabelleRendOk) return;
+  await esegui("CREATE TABLE IF NOT EXISTS bing_rend (sito text primary key, giorno text, settimana text, quando bigint, esito text, dati text, google text, google_quando bigint)");
+  await esegui("ALTER TABLE bing_rend ENABLE ROW LEVEL SECURITY");
+  await esegui("CREATE TABLE IF NOT EXISTS bing_errori (sito text not null, url text not null, problema text not null, primary key (sito, url))");
+  await esegui("ALTER TABLE bing_errori ENABLE ROW LEVEL SECURITY");
+  await esegui("CREATE TABLE IF NOT EXISTS google_uscite (sito text not null, url text not null, stato text, quando bigint, avvisato boolean not null default false, primary key (sito, url))");
+  await esegui("ALTER TABLE google_uscite ENABLE ROW LEVEL SECURITY");
+  await esegui("CREATE TABLE IF NOT EXISTS rend_opzioni (sito text primary key, acceso int not null default 1)");
+  await esegui("ALTER TABLE rend_opzioni ENABLE ROW LEVEL SECURITY");
+  tabelleRendOk = true;
+}
+async function rendAcceso(sito: string) {   // acceso finché non si preme Spegni
+  if (!REND_SITI.includes(sito)) return false;
+  const r = await riga("SELECT acceso FROM rend_opzioni WHERE sito = ?", [sito]);
+  return !r || Number(r.acceso) === 1;
+}
+function linguaLink(u: string) { try { const m = new URL(u).pathname.match(/^\/([a-z]{2}(?:-[a-z]{2,4})?)(?:\/|$)/i); return m ? m[1].toLowerCase() : "it"; } catch { return "it"; } }
+const msgDi = (e: unknown) => t(e instanceof Risposta ? (e.dati as Row)?.errore : e instanceof Error ? e.message : "errore", 250);
+async function bingLeggi(dom: string, metodo: string, extra: Record<string, string> = {}): Promise<Row[]> {
+  const q = new URLSearchParams({ siteUrl: `https://${dom}/`, ...extra, apikey: BING_KEY });
+  const r = await fetch(`${BING}${metodo}?${q}`);
+  const testo = await r.text(); let j: Row = {}; try { j = JSON.parse(testo); } catch { /* */ }
+  if (!r.ok || !Array.isArray(j?.d)) throw new Error(`Bing (${metodo}): ` + t(j?.Message || r.status, 150));
+  return j.d;
+}
+type Somma = { clic: number; viste: number; pos: number };
+const bingData = (x: unknown) => Number(/\d{9,}/.exec(String(x))?.[0] || 0);
+/* somma per pagina (o ricerca) tra due date; funziona sia con dati giornalieri sia settimanali */
+function bingSomma(r: Row[], da: number, a: number, scala: number) {
+  const m = new Map<string, Somma & { pp: number; pv: number }>();
+  for (const x of r) {
+    const d = bingData(x.Date); if (d <= da || d > a) continue;
+    const k = String(x.Query || ""), s = m.get(k) || { clic: 0, viste: 0, pos: 0, pp: 0, pv: 0 };
+    const v = Number(x.Impressions) || 0, p = Number(x.AvgImpressionPosition) / scala;
+    s.clic += Number(x.Clicks) || 0; s.viste += v;
+    if (p > 0) { s.pp += p * v; s.pv += v; }
+    s.pos = s.pv ? Math.round(s.pp / s.pv * 10) / 10 : 0;
+    m.set(k, s);
+  }
+  return m;
+}
+function bingProblema(x: Row) {
+  const f = Number(x.Issues) || 0, out: string[] = [];
+  if (f & 4) out.push(`pagina non trovata (${x.HttpCode || "4xx"})`);
+  if (f & 8) out.push(`errore del sito (${x.HttpCode || "5xx"})`);
+  if (f & 32) out.push("malware segnalato");
+  if (f & 64) out.push("pagina importante bloccata da robots.txt");
+  if (f & 128) out.push("dominio non raggiungibile");
+  if (f & 256) out.push("pagina troppo lenta a rispondere");
+  return out.join(", ");   // reindirizzamenti e blocchi voluti in robots.txt non sono errori
+}
+async function bingAnalisi(dom: string) {
+  if (!BING_KEY) throw new Error("Manca BING_API_KEY nei segreti di Supabase.");
+  const G = 86400000;
+  const [pagine, ricerche, problemi, sito] = await Promise.all([bingLeggi(dom, "GetPageStats"), bingLeggi(dom, "GetQueryStats"), bingLeggi(dom, "GetCrawlIssues"), bingLeggi(dom, "GetRankAndTrafficStats")]);
+  // secondo la versione dell'API la posizione può arrivare moltiplicata per 10: in quel caso nessun valore è sotto 10
+  const posizioni = [...pagine, ...ricerche].map((x) => Number(x.AvgImpressionPosition)).filter((p) => p > 0);
+  const scala = posizioni.length >= 20 && posizioni.reduce((m, p) => Math.min(m, p), Infinity) >= 10 ? 10 : 1;
+  const fine = pagine.reduce((m, x) => Math.max(m, bingData(x.Date)), 0);
+  // 1. occasioni: ultimi 28 giorni
+  const occasioni: Row[] = [];
+  for (const [url, s] of bingSomma(pagine, fine - 28 * G, fine, scala)) {
+    if (s.viste < 10 || !s.pos) continue;
+    const vicina = s.pos >= 4 && s.pos <= 15, ignorata = s.pos < 4 && s.viste >= 30 && s.clic / s.viste < 0.01;
+    const persi = Math.round(s.viste * 0.08 - s.clic);
+    if ((vicina || ignorata) && persi > 0) occasioni.push({ url, clic: s.clic, viste: s.viste, pos: s.pos, persi, cosa: ignorata ? "Già in alto ma poco cliccata: migliorate titolo e descrizione" : "Vicina ai primi posti: ampliate il testo su queste ricerche", ricerche: [] });
+  }
+  occasioni.sort((x, y) => y.persi - x.persi);
+  const top = occasioni.slice(0, 10);
+  await Promise.all(top.map(async (o) => {
+    try { o.ricerche = [...bingSomma(await bingLeggi(dom, "GetPageQueryStats", { page: o.url }), fine - 28 * G, fine, scala)].sort((x, y) => y[1].viste - x[1].viste).slice(0, 3).map((x) => x[0]); } catch { /* senza ricerche */ }
+  }));
+  // 2. errori
+  const mappa = new Set(await sitemapDi(dom));
+  const errori = problemi.map((x) => ({ url: String(x.Url || ""), problema: bingProblema(x), in_sitemap: mappa.has(String(x.Url || "")) })).filter((x) => x.url && x.problema)
+    .sort((x, y) => Number(y.in_sitemap) - Number(x.in_sitemap));
+  // 3. cali: ultima settimana disponibile contro quella prima
+  const ora7 = bingSomma(pagine, fine - 7 * G, fine, scala), prima7 = bingSomma(pagine, fine - 14 * G, fine - 7 * G, scala);
+  const cali: Row[] = [];
+  for (const [url, p] of prima7) {
+    const n = ora7.get(url);
+    const menoClic = p.clic - (n?.clic || 0);
+    if (menoClic >= 5 && menoClic / p.clic >= 0.3) cali.push({ url, testo: `clic da ${p.clic} a ${n?.clic || 0}`, peso: menoClic });
+    else if (n && p.viste >= 20 && n.viste >= 10 && p.pos && n.pos - p.pos >= 3) cali.push({ url, testo: `posizione da ${p.pos} a ${n.pos}`, peso: 0 });
+  }
+  cali.sort((x, y) => y.peso - x.peso);
+  const ultimo = sito.reduce((m, x) => Math.max(m, bingData(x.Date)), 0);
+  const tot = (da: number, a: number) => sito.reduce((s, x) => { const d = bingData(x.Date); if (d > da && d <= a) { s.clic += Number(x.Clicks) || 0; s.viste += Number(x.Impressions) || 0; } return s; }, { clic: 0, viste: 0 });
+  return { fine: Math.floor(fine / 1000), occasioni: top, errori: errori.slice(0, 200), n_errori: errori.length, tutti: errori, cali: cali.slice(0, 20), adesso: tot(ultimo - 7 * G, ultimo), prima: tot(ultimo - 14 * G, ultimo - 7 * G) };
+}
+type Analisi = Awaited<ReturnType<typeof bingAnalisi>>;
+async function bingSalva(sito: string, x: Analisi) {
+  const { tutti: _t, ...d } = x;
+  await esegui("INSERT INTO bing_rend (sito, quando, dati, esito) VALUES (?, ?, ?, '') ON CONFLICT (sito) DO UPDATE SET quando = EXCLUDED.quando, dati = EXCLUDED.dati, esito = ''", [sito, ora(), JSON.stringify(d)]);
+}
+/* ---------- Google: occasioni per Paese, cali, pagine doppione, marchio (Search Console) ---------- */
+async function googleRicerca(prop: string, da: string, a: string, dimensions: string[]): Promise<Row[]> {
+  const r = await googleApi("POST", `https://www.googleapis.com/webmasters/v3/sites/${encodeURIComponent(prop)}/searchAnalytics/query`, { startDate: da, endDate: a, dimensions, rowLimit: 25000 });
+  if (!r.ok) throw new Error("Google: " + r.msg);
+  return r.j.rows || [];
+}
+/* somma per chiave (Google può dare la stessa pagina più volte con #ancora) */
+function googleSomma(r: Row[], chiave: (k: string[]) => string) {
+  const m = new Map<string, Somma & { pp: number }>();
+  for (const x of r) {
+    const k = chiave(x.keys || []), s = m.get(k) || { clic: 0, viste: 0, pos: 0, pp: 0 };
+    s.clic += Number(x.clicks) || 0; s.viste += Number(x.impressions) || 0; s.pp += (Number(x.position) || 0) * (Number(x.impressions) || 0);
+    s.pos = s.viste ? Math.round(s.pp / s.viste * 10) / 10 : 0;
+    m.set(k, s);
+  }
+  return m;
+}
+/* controllo URL di una lista di pagine: aggiorna google_indice e segna quelle uscite da Google (avviso il mattino dopo) */
+async function googleIspeziona(sito: string, prop: string, coda: string[], dati: Map<string, Row>) {
+  const scade = Date.now() + 90000;
+  let controllati = 0, fermato = "";
+  for (let i = 0; i < coda.length && !fermato && Date.now() < scade; i += 5) {
+    await Promise.all(coda.slice(i, i + 5).map(async (u) => {
+      if (fermato) return;
+      const r = await googleApi("POST", "https://searchconsole.googleapis.com/v1/urlInspection/index:inspect", { inspectionUrl: u, siteUrl: prop, languageCode: "it-IT" });
+      if (!r.ok) { fermato = r.codice === 429 ? "Limite di controlli di Google raggiunto: riprovate più tardi o domani." : "Errore da Google: " + r.msg; return; }
+      const x = r.j.inspectionResult?.indexStatusResult || {};
+      const crawl = x.lastCrawlTime ? Math.floor(Date.parse(x.lastCrawlTime) / 1000) : null;
+      await esegui(`INSERT INTO google_indice (sito, url, verdetto, stato, ultimo_crawl, controllato) VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT (sito, url) DO UPDATE SET verdetto = EXCLUDED.verdetto, stato = EXCLUDED.stato, ultimo_crawl = EXCLUDED.ultimo_crawl, controllato = EXCLUDED.controllato`,
+        [sito, u, t(x.verdict || "", 20), t(x.coverageState || "", 120), crawl, ora()]);
+      const prima = dati.get(u)?.verdetto;
+      if (prima === "PASS" && x.verdict && x.verdict !== "PASS") {   // era su Google e ora non più
+        await tabelleRend();
+        await esegui("INSERT INTO google_uscite (sito, url, stato, quando) VALUES (?, ?, ?, ?) ON CONFLICT (sito, url) DO UPDATE SET stato = EXCLUDED.stato, quando = EXCLUDED.quando, avvisato = false", [sito, u, t(x.coverageState || "", 120), ora()]);
+      } else if (x.verdict === "PASS" && prima && prima !== "PASS") {
+        await tabelleRend();
+        await esegui("DELETE FROM google_uscite WHERE sito = ? AND url = ?", [sito, u]);
+      }
+      dati.set(u, { url: u, verdetto: x.verdict || "", stato: x.coverageState || "", ultimo_crawl: crawl, controllato: ora() });
+      controllati++;
+    }));
+  }
+  return { controllati, fermato };
+}
+async function googleAnalisi(sito: string, dom: string) {
+  await googleToken();
+  const prop = await googleProprieta(dom), MARCHIO = MARCHIO_RE[sito] || MARCHIO_RE.stand;
+  const fine = piuGiorni(giornoDi(ora()), -3), g = (n: number) => piuGiorni(fine, -n);   // i dati definitivi arrivano dopo 2-3 giorni
+  const pulisci = (u: string) => u.split("#")[0];
+  const [tutto, perPaese, pag7, pag7p, tot7, tot7p] = await Promise.all([
+    googleRicerca(prop, g(27), fine, ["page", "query", "country"]), googleRicerca(prop, g(27), fine, ["page", "country"]),
+    googleRicerca(prop, g(6), fine, ["page"]), googleRicerca(prop, g(13), g(7), ["page"]),
+    googleRicerca(prop, g(6), fine, []), googleRicerca(prop, g(13), g(7), []),
+  ]);
+  // ricerche per pagina + Paese, e pagine per ricerca + Paese + lingua
+  const diPagina = new Map<string, [string, number][]>(), diRicerca = new Map<string, Map<string, Somma>>();
+  for (const [k, s] of googleSomma(tutto, (k) => [pulisci(k[0]), k[1], k[2]].join("\t"))) {
+    const [u, q, p] = k.split("\t"), a = u + "\t" + p, b = [q, p, linguaLink(u)].join("\t");
+    if (!diPagina.has(a)) diPagina.set(a, []);
+    diPagina.get(a)!.push([q, s.viste]);
+    if (MARCHIO.test(q)) continue;
+    if (!diRicerca.has(b)) diRicerca.set(b, new Map());
+    diRicerca.get(b)!.set(u, s);
+  }
+  // 1. occasioni per Paese
+  const occasioni: Row[] = [];
+  for (const [k, s] of googleSomma(perPaese, (k) => pulisci(k[0]) + "\t" + k[1])) {
+    const [url, paese] = k.split("\t");
+    if (s.viste < 10) continue;
+    const vicina = s.pos >= 4 && s.pos <= 15, ignorata = s.pos < 4 && s.viste >= 30 && s.clic / s.viste < 0.01;
+    const persi = Math.round(s.viste * 0.08 - s.clic);
+    if ((vicina || ignorata) && persi > 0) occasioni.push({ url, paese, clic: s.clic, viste: s.viste, pos: s.pos, persi, cosa: ignorata ? "Già in alto ma poco cliccata: migliorate titolo e descrizione" : "Vicina ai primi posti: ampliate il testo su queste ricerche",
+      ricerche: (diPagina.get(k) || []).sort((x, y) => y[1] - x[1]).slice(0, 3).map((x) => x[0]) });
+  }
+  occasioni.sort((x, y) => y.persi - x.persi);
+  const conta: Record<string, number> = {};
+  const scelte = occasioni.filter((o) => (conta[o.paese] = (conta[o.paese] || 0) + 1) <= 10).slice(0, 150);   // massimo 10 per Paese
+  // 2. cali e pagine sparite
+  const ora7 = googleSomma(pag7, (k) => pulisci(k[0])), prima7 = googleSomma(pag7p, (k) => pulisci(k[0]));
+  const cali: Row[] = [], sparite: string[] = [];
+  for (const [url, p] of prima7) {
+    const n = ora7.get(url), meno = p.clic - (n?.clic || 0);
+    if (!n && p.viste >= 20) { cali.push({ url, testo: `non compare più nelle ricerche (prima vista ${p.viste} volte)`, peso: 1000 + p.viste }); sparite.push(url); }
+    else if (meno >= 5 && meno / p.clic >= 0.3) cali.push({ url, testo: `clic da ${p.clic} a ${n?.clic || 0}`, peso: meno });
+    else if (n && p.viste >= 20 && n.viste >= 10 && n.pos - p.pos >= 3) cali.push({ url, testo: `posizione da ${p.pos} a ${n.pos}`, peso: 0 });
+  }
+  cali.sort((x, y) => y.peso - x.peso);
+  if (sparite.length) {   // conferma subito se sono uscite dall'indice
+    await tabellaGoogle();
+    const dati = new Map((await righe("SELECT url, verdetto, stato, ultimo_crawl, controllato FROM google_indice WHERE sito = ?", [sito])).map((r) => [String(r.url), r]));
+    await googleIspeziona(sito, prop, sparite.slice(0, 20), dati);
+  }
+  // 3. pagine doppione: stessa ricerca, stesso Paese, stessa lingua, due o più pagine con una parte vera delle visualizzazioni
+  const doppioni: Row[] = [];
+  for (const [k, m] of diRicerca) {
+    const tot = [...m.values()].reduce((x, s) => x + s.viste, 0);
+    if (tot < 30) continue;
+    const v = [...m].filter(([, s]) => s.viste >= 10 && s.viste >= tot * 0.2 && s.pos <= 50).sort((x, y) => y[1].clic - x[1].clic || x[1].pos - y[1].pos);
+    if (v.length < 2) continue;
+    const [ricerca, paese] = k.split("\t");
+    doppioni.push({ ricerca, paese, viste: tot, pagine: v.slice(0, 4).map(([url, s]) => ({ url, clic: s.clic, viste: s.viste, pos: s.pos })) });
+  }
+  doppioni.sort((x, y) => y.viste - x.viste);
+  // 4. chi cerca già il marchio e chi no
+  const marchio = async (da: string, a: string) => {
+    try {
+      const r = await googleRicerca(prop, da, a, ["brandedClassification"]);
+      const v = (n: string) => r.filter((x) => x.keys?.[0] === n).reduce((s, x) => s + (Number(x.clicks) || 0), 0);
+      if (r.some((x) => /BRANDED$/.test(String(x.keys?.[0])))) return { marchio: v("BRANDED"), nuovi: v("NON_BRANDED"), stima: false };
+    } catch { /* proprietà senza questa classificazione: stima dalle parole cercate */ }
+    const s = { marchio: 0, nuovi: 0, stima: true };
+    for (const x of await googleRicerca(prop, da, a, ["query"])) s[MARCHIO.test(String(x.keys?.[0])) ? "marchio" : "nuovi"] += Number(x.clicks) || 0;
+    return s;
+  };
+  const [m28, m28p] = await Promise.all([marchio(g(27), fine), marchio(g(55), g(28))]);
+  const tot = (r: Row[]) => ({ clic: Number(r[0]?.clicks) || 0, viste: Number(r[0]?.impressions) || 0 });
+  return { fine, adesso: tot(tot7), prima: tot(tot7p), occasioni: scelte, cali: cali.slice(0, 30), doppioni: doppioni.slice(0, 30), n_doppioni: doppioni.length, marchio: m28, marchio_prima: m28p.stima === m28.stima ? m28p : null };
+}
+type AnalisiG = Awaited<ReturnType<typeof googleAnalisi>>;
+async function googleSalva(sito: string, x: AnalisiG) {
+  await esegui("INSERT INTO bing_rend (sito, google_quando, google) VALUES (?, ?, ?) ON CONFLICT (sito) DO UPDATE SET google_quando = EXCLUDED.google_quando, google = EXCLUDED.google", [sito, ora(), JSON.stringify(x)]);
+}
+const googlePronto = () => !!(GSA?.private_key && GSA?.client_email);
+/* ---------- email ---------- */
+async function mailRend(sito: string, oggetto: string, titolo: string, corpo: string, testo: string): Promise<boolean> {
+  const pass = Deno.env.get("SMTP_PASSWORD") || "";
+  if (!pass) { console.error("email rendimento: manca il segreto SMTP_PASSWORD"); return false; }
+  const utente = Deno.env.get("SMTP_UTENTE") || CFG.contatto, marca = MARCHI[sito] || "Danova", dom = SITI[sito] || SITI.stand;
+  const F = "font-family:Helvetica,Arial,sans-serif;";
+  const html = `<!doctype html><html><body style="margin:0;background:#f4f3ef"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f4f3ef"><tr><td align="center" style="padding:24px 12px">
+<table role="presentation" width="600" cellpadding="0" cellspacing="0" style="max-width:600px;width:100%;background:#fff;border-radius:14px">
+<tr><td style="${F}padding:26px 28px 6px;font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#8a8a8a">${h(marca)} · ${h(dom)}</td></tr>
+<tr><td style="${F}padding:0 28px 8px;font-size:22px;font-weight:700;color:#0d1524">${h(titolo)}</td></tr>
+<tr><td style="${F}padding:8px 28px 10px;font-size:15px;line-height:1.55;color:#2a2f38">${corpo}</td></tr>
+<tr><td style="padding:8px 28px 26px"><a href="${AREA}" style="${F}display:inline-block;background:#0d1524;color:#fff;text-decoration:none;font-weight:700;padding:12px 20px;border-radius:10px">Apri l'area privata</a></td></tr>
+</table></td></tr></table></body></html>`;
+  try {
+    const posta = nodemailer.createTransport({ host: Deno.env.get("SMTP_SERVER") || "smtps.aruba.it", port: 465, secure: true,
+      auth: { user: utente, pass }, connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 20000 });
+    await posta.sendMail({ from: { name: marca, address: utente }, to: rendMail(), subject: oggetto, html, text: testo + "\n\n" + AREA });
+    return true;
+  } catch (e) { console.error("email rendimento: " + ((e as Error)?.message || e)); return false; }
+}
+const voce = (url: string, sotto: string) => `<p style="margin:0 0 14px"><a href="${h(url)}" style="color:#0d1524;font-weight:700;word-break:break-all">${h(url.replace(/^https?:\/\/[^/]+/, "") || "/")}</a><br><span style="color:#6b7380;font-size:13px">${sotto}</span></p>`;
+/* email del lunedì, una per sito, Google e Bing insieme */
+async function mailRendimento(sito: string, x: Analisi | null, y: AnalisiG | null) {
+  const marca = MARCHI[sito] || "Danova";
+  const grande = (s: string) => `<p style="margin:26px 0 6px;font:500 21px Georgia,serif;color:#0d1524">${s}</p>`;
+  const tit = (s: string) => `<p style="margin:20px 0 10px;font-weight:800;color:#0d1524">${s}</p>`;
+  const numeri = (z: Analisi | AnalisiG) => `<p>Ultimi 7 giorni disponibili: <b>${z.adesso.clic} clic</b> (prima ${z.prima.clic}) e <b>${z.adesso.viste} visualizzazioni</b> (prima ${z.prima.viste}).</p>`;
+  const occ = (o: Row) => voce(o.url, `${o.paese ? h(String(o.paese).toUpperCase()) + " · " : ""}Posizione ${o.pos} · vista ${o.viste} volte · ${o.clic} clic in 28 giorni<br>${h(o.cosa)}${o.ricerche.length ? "<br>Ricerche: " + h(o.ricerche.join(", ")) : ""}`);
+  const migliora = (l: Row[]) => tit("Pagine da migliorare") + (l.slice(0, 10).map(occ).join("") || "<p>Nessuna con abbastanza dati.</p>");
+  const calo = (l: Row[]) => tit("Pagine in calo") + (l.slice(0, 10).map((c) => voce(c.url, h(c.testo))).join("") || "<p>Nessun calo importante.</p>");
+  const no = "<p>Dati non disponibili questa settimana.</p>";
+  const corpoG = !googlePronto() ? "" : grande("Google") + (!y ? no : numeri(y)
+    + `<p>Clic in 28 giorni${y.marchio.stima ? " (stima)" : ""}: <b>${y.marchio.nuovi}</b> da chi non cercava ${h(marca)}${y.marchio_prima ? ` (prima ${y.marchio_prima.nuovi})` : ""}, <b>${y.marchio.marchio}</b> da chi la cercava.</p>`
+    + migliora(y.occasioni) + calo(y.cali) + tit("Pagine doppione")
+    + (y.doppioni.slice(0, 5).map((d) => `<p style="margin:0 0 14px"><b>"${h(d.ricerca)}"</b> (${h(String(d.paese).toUpperCase())})<br><span style="color:#6b7380;font-size:13px">${d.pagine.map((p: Row) => `${h(String(p.url).replace(/^https?:\/\/[^/]+/, ""))} · posizione ${p.pos}`).join("<br>")}</span></p>`).join("") || "<p>Nessuna.</p>"));
+  const corpoB = grande("Bing") + (!x ? no : numeri(x) + migliora(x.occasioni) + calo(x.cali) + tit("Errori") + `<p>${x.n_errori ? `${x.n_errori} pagine con errori: l'elenco è nell'area privata.` : "Nessun errore."}</p>`);
+  const righeT = (n: string, z: Analisi | AnalisiG | null) => z ? `${n}: ${z.adesso.clic} clic (prima ${z.prima.clic})\nDa migliorare:\n${z.occasioni.slice(0, 10).map((o: Row) => `${o.url} - posizione ${o.pos}, ${o.viste} viste, ${o.clic} clic`).join("\n")}\nIn calo:\n${z.cali.slice(0, 10).map((c: Row) => `${c.url} - ${c.testo}`).join("\n")}\n\n` : "";
+  return await mailRend(sito, `${marca} su Google e Bing: riepilogo della settimana`, "Riepilogo della settimana", corpoG + corpoB, righeT("Google", y) + righeT("Bing", x));
+}
+async function bingErroriAvviso(sito: string, x: Analisi, primaVolta: boolean) {
+  // errori nuovi → email; la prima volta si memorizzano soltanto
+  const noti = new Map((await righe("SELECT url, problema FROM bing_errori WHERE sito = ?", [sito])).map((r) => [String(r.url), String(r.problema)]));
+  const nuovi = x.tutti.filter((e) => noti.get(e.url) !== e.problema);
+  if (nuovi.length && !primaVolta) {
+    const ok = await mailRend(sito, `${MARCHI[sito] || "Danova"} · Bing: ${nuovi.length} ${nuovi.length === 1 ? "pagina con un errore nuovo" : "pagine con errori nuovi"}`, "Errori nuovi su Bing",
+      nuovi.slice(0, 30).map((e) => voce(e.url, h(e.problema) + (e.in_sitemap ? " · <b>è nella sitemap</b>" : ""))).join("") + (nuovi.length > 30 ? `<p>E altre ${nuovi.length - 30}.</p>` : ""),
+      nuovi.slice(0, 30).map((e) => `${e.url} - ${e.problema}`).join("\n"));
+    if (!ok) throw new Error("email degli errori non inviata");
+  }
+  await esegui("DELETE FROM bing_errori WHERE sito = ?", [sito]);
+  const unici = [...new Map(x.tutti.map((e) => [e.url, e.problema]))];
+  for (let i = 0; i < unici.length; i += 500) {
+    const p: unknown[] = []; const v = unici.slice(i, i + 500).map(([u, pr]) => { p.push(sito, u, pr); return "(?,?,?)"; }).join(",");
+    await esegui(`INSERT INTO bing_errori (sito, url, problema) VALUES ${v} ON CONFLICT DO NOTHING`, p);
+  }
+}
+async function googleUsciteAvviso(sito: string) {
+  const l = await righe("SELECT url, stato FROM google_uscite WHERE sito = ? AND NOT avvisato ORDER BY url", [sito]);
+  if (!l.length) return;
+  const ok = await mailRend(sito, `${MARCHI[sito] || "Danova"} · Google: ${l.length} ${l.length === 1 ? "pagina uscita dai risultati" : "pagine uscite dai risultati"}`, "Pagine uscite da Google",
+    "<p>Prima erano su Google, ora non più:</p>" + l.slice(0, 30).map((r) => voce(String(r.url), h(r.stato))).join("") + (l.length > 30 ? `<p>E altre ${l.length - 30}.</p>` : ""),
+    l.slice(0, 30).map((r) => `${r.url} - ${r.stato}`).join("\n"));
+  if (!ok) throw new Error("email delle pagine uscite non inviata");
+  await esegui("UPDATE google_uscite SET avvisato = true WHERE sito = ?", [sito]);
+}
+/* ---------- ogni mattina, da GitHub (azione rend_auto) ---------- */
+async function rendCron(sito: string, ultimoTentativo: boolean) {
+  await tabelleRend(); await tabellaGoogle();
+  if (!REND_SITI.includes(sito)) errore("Sito non previsto.", 400);
+  if (!await rendAcceso(sito)) json({ ok: true, spento: true });
+  const dom = SITI[sito], giorno = giornoDi(ora());
+  const gia = await riga("SELECT giorno, settimana FROM bing_rend WHERE sito = ?", [sito]);
+  if (gia?.giorno === giorno) json({ ok: true, saltato: "già fatto oggi" });
+  const dow = dowDi(ora()), lunedi = piuGiorni(giorno, 1 - dow);
+  const guasti: string[] = [];
+  const prova = async <T>(f: () => Promise<T>): Promise<T | null> => { try { return await f(); } catch (e) { guasti.push(msgDi(e)); return null; } };
+  const x = await prova(async () => { const a = await bingAnalisi(dom); await bingSalva(sito, a); return a; });
+  const y = googlePronto() ? await prova(async () => { const a = await googleAnalisi(sito, dom); await googleSalva(sito, a); return a; }) : null;
+  if (x) await prova(() => bingErroriAvviso(sito, x, !gia?.giorno));
+  await prova(() => googleUsciteAvviso(sito));
+  // riepilogo del lunedì: se Google o Bing non risponde si ritenta, all'ultimo tentativo parte con i dati che ci sono
+  let settimana: string | null = gia?.settimana || null;
+  if (settimana !== lunedi) {
+    if (!settimana && dow !== 1) settimana = lunedi;   // acceso a metà settimana: primo riepilogo lunedì prossimo
+    else if ((x && (y || !googlePronto())) || (ultimoTentativo && (x || y))) {
+      if (await mailRendimento(sito, x, y)) settimana = lunedi; else guasti.push("email del lunedì non inviata");
+    }
+  }
+  const esito = guasti.length ? "Non riuscito: " + guasti.join("; ") : "";
+  // se qualcosa non va, il giorno non si segna: GitHub ritenta; all'ultimo tentativo si segna comunque
+  await esegui("INSERT INTO bing_rend (sito, giorno, settimana, esito) VALUES (?, ?, ?, ?) ON CONFLICT (sito) DO UPDATE SET giorno = EXCLUDED.giorno, settimana = EXCLUDED.settimana, esito = EXCLUDED.esito",
+    [sito, guasti.length && !ultimoTentativo ? gia?.giorno || null : giorno, settimana, t(esito, 600)]);
+  json({ ok: !guasti.length, guasti, esito });
+}
+/* ---------- area privata: azioni bing_rend*, google_rend* ---------- */
+async function adminRendimento(a: string, inp: Row, sito: string) {
+  await tabelleRend(); await tabellaGoogle();
+  const dom = SITI[sito] || SITI.stand;
+  let messaggio = "";
+  const analizza = async <T>(f: () => Promise<T>): Promise<T> => { try { return await f(); } catch (e) { return errore(msgDi(e), 502); } };
+  if (a.endsWith("_rend_auto")) {
+    if (!REND_SITI.includes(sito)) errore("L'automatico non è previsto per questo sito.", 400);
+    await esegui("INSERT INTO rend_opzioni (sito, acceso) VALUES (?, ?) ON CONFLICT (sito) DO UPDATE SET acceso = EXCLUDED.acceso", [sito, inp.acceso === true ? 1 : 0]);
+  }
+  if (a === "bing_rend_aggiorna") await bingSalva(sito, await analizza(() => bingAnalisi(dom)));
+  if (a === "google_rend_aggiorna") await googleSalva(sito, await analizza(() => googleAnalisi(sito, dom)));
+  if (a === "bing_rend_email") {
+    const x = await analizza(() => bingAnalisi(dom)); await bingSalva(sito, x);
+    const y = googlePronto() ? await analizza(() => googleAnalisi(sito, dom)) : null; if (y) await googleSalva(sito, y);
+    if (!await mailRendimento(sito, x, y)) errore("Email non inviata: controllate SMTP_PASSWORD in Supabase.", 502);
+    messaggio = "Email inviata a " + rendMail() + ".";
+  }
+  const r = await riga("SELECT quando, esito, dati, google, google_quando FROM bing_rend WHERE sito = ?", [sito]);
+  const uscite = await righe("SELECT url, stato FROM google_uscite WHERE sito = ? ORDER BY quando DESC LIMIT 100", [sito]);
+  const G = a.startsWith("google_"), d = G ? r?.google : r?.dati;
+  json({ ok: true, rendimento: true, sito, dominio: dom, marca: MARCHI[sito] || "Danova", previsto: REND_SITI.includes(sito), messaggio, acceso: await rendAcceso(sito), email: rendMail(),
+    quando: Number(G ? r?.google_quando : r?.quando) || 0, esito: r?.esito || "", dati: d ? JSON.parse(d) : null, uscite });
 }
 
 let tabellaRichiesteOk = false;

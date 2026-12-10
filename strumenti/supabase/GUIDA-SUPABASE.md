@@ -223,3 +223,24 @@ A ogni richiesta la funzione manda anche un'email a info@danova-tech.com. **Da f
 1. Supabase → **Edge Functions → Secrets** → `SMTP_PASSWORD` = password della casella info@danova-tech.com (Aruba).
 2. Ripubblicate la funzione `ds` (incollate tutto `2-edge-function-ds.ts` → Deploy). "Verify JWT" resta disattivato.
 Se l'email non arriva: Edge Functions → `ds` → **Logs**, cercate `background` o `email`.
+
+## Rendimento su Bing e Google, con email (10/12/2026, come su Pan.door.a)
+In fondo alle schede **Bing** e **Google** dell'area privata c'è la sezione **Rendimento** del sito scelto in alto:
+- **Bing**: clic e visualizzazioni della settimana (con quella prima), pagine da migliorare, pagine in calo, errori di scansione.
+- **Google**: clic e visualizzazioni, clic da chi cercava già Danova e da chi no, pagine da migliorare per Paese,
+  pagine doppione (due pagine dello stesso sito sulla stessa ricerca), pagine uscite da Google, pagine in calo.
+- "Aggiorna i dati" li legge subito; "Mandami l'email adesso" manda il riepilogo.
+
+**Ogni mattina in automatico** (Danova Stand e Danova Costruzioni): GitHub (`.github/workflows/rendimento-giornaliero.yml`,
+verso le 7:03) lancia `strumenti/rendimento-giornaliero.py`, che chiama la funzione `ds` (azione `rend_auto`, stessa chiave
+`BING_API_KEY` degli altri automatismi). Email:
+- subito, se su Bing spuntano **errori nuovi** o se una pagina **esce da Google** (la prima volta gli errori si memorizzano soltanto);
+- ogni **lunedì**, un riepilogo per sito con Google e Bing insieme.
+
+Le email partono dalla casella delle richieste (`SMTP_PASSWORD`) e arrivano a `REND_MAIL_A`; se non c'è, a `MAIL_A`, se no a info@danova-tech.com.
+Il pulsante **Accendi/Spegni** è lo stesso nelle due schede (tabella `rend_opzioni`). Altre tabelle nuove, si creano da sole:
+`bing_rend`, `bing_errori`, `google_uscite`.
+
+**Da fare una volta:** ripubblicate la funzione `ds` (Edge Functions → `ds` → **Code** → incollate tutto `2-edge-function-ds.ts` → **Deploy**;
+"Verify JWT" resta disattivato). Facoltativo: segreto `REND_MAIL_A` per mandare queste email a un'altra casella.
+Per Google serve che l'account di servizio veda anche i **dati sul rendimento** (con il ruolo Proprietario già dato li vede).
