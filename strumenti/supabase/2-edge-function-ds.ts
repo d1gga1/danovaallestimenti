@@ -1371,7 +1371,7 @@ function emailRichiesta(sito: string, percorso: string, oggetto: string, lingua:
 <tr><td style="padding:0 28px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0">${tab}</table></td></tr>
 <tr><td style="padding:22px 28px 6px">${numeroWa ? bottone("https://wa.me/" + numeroWa, "WhatsApp", "#1f8f4e", "#fff") : ""}${bottone("https://danovastand.com/private_area/", "Area privata", "#FFC93C", "#111")}</td></tr>
 ${col.email ? `<tr><td style="${F}font-size:14px;color:#6b6b6b;padding:4px 28px 24px">Per rispondere al cliente basta rispondere a questa email.</td></tr>` : ""}
-<tr><td style="${F}font-size:12px;line-height:1.6;color:#8a8a8a;padding:18px 28px 24px;border-top:1px solid #e8e6e1">${sito === "stand" ? "Danova Stand, un marchio di Danova Tech · Via Rigole 48, 31040 Mansuè (TV) · P.IVA 05369890263<br>+39 388 470 6887 · " : ""}${CFG.contatto} · <a href="https://${dom}/" style="color:#8a8a8a">${dom}</a></td></tr>
+<tr><td style="${F}font-size:12px;line-height:1.6;color:#8a8a8a;padding:18px 28px 24px;border-top:1px solid #e8e6e1">${sito === "stand" ? "Danova Stand, un marchio di Danova Tech · Via Rigole 48, 31040 Mansuè (TV)<br>+39 388 470 6887 · " : ""}${CFG.contatto} · <a href="https://${dom}/" style="color:#8a8a8a">${dom}</a></td></tr>
 </table></td></tr></table></body></html>`;
   const text = titolo + "\n\n" + righeE.map(([k, v, l]) => k + ": " + (k === "Pagina" ? l : v)).join("\n");
   return { marca, titolo, html, text };

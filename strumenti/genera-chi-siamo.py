@@ -15,7 +15,7 @@ TODAY = '2026-11-08'
 
 FAQ = [
  ("Chi c'è dietro Danova Stand?",
-  "Danova Stand è il marchio di Danova Tech (P.IVA IT05369890263) dedicato a stand fieristici e allestimenti. "
+  "Danova Stand è il marchio di Danova Tech dedicato a stand fieristici e allestimenti. "
   "La sede legale è in Via Rigole 48 a Mansuè (TV); il team lavora in fiera da più di 20 anni e ha montato oltre 300 stand."),
  ("Danova Stand e Danova Tech sono la stessa azienda?",
   "Sì. Danova Tech è la società; Danova Stand è il suo marchio per stand fieristici, allestimenti di eventi, negozi e mostre. "
@@ -64,7 +64,7 @@ MAIN = f'''<main id="main">
 
 <section id="sedi"><div class="wrap"><div class="sec-head"><div class="eyebrow mono">Dove siamo</div><h2 class="title">Sedi, magazzini e dati aziendali</h2></div>
 <div class="pg-cards">
-<article class="pg-card"><h3>Sede legale</h3><p>Danova Tech — marchio Danova Stand<br>Via Rigole 48, 31040 Mansuè (TV), Italia<br>P.IVA IT05369890263</p></article>
+<article class="pg-card"><h3>Sede legale</h3><p>Danova Tech — marchio Danova Stand<br>Via Rigole 48, 31040 Mansuè (TV), Italia</p></article>
 <article class="pg-card"><h3>Magazzini e produzione</h3><p>Fontanelle (TV) e Trumello (PV): qui gli stand vengono preparati e conservati tra una fiera e l'altra.</p></article>
 <article class="pg-card"><h3>Uffici</h3><p>Trumello (PV) e Vermezzo con Zelo (MI), a pochi minuti da Fiera Milano Rho.</p></article>
 <article class="pg-card"><h3>Contatti</h3><p><a href="tel:+393884706887">+39 388 470 6887</a> · tutti i giorni, festivi compresi<br><a href="mailto:info@danova-tech.com">info@danova-tech.com</a><br><a href="https://maps.app.goo.gl/gPgYPeA5Rtc12wve8" rel="noopener">Scheda su Google Maps</a></p></article>

@@ -243,7 +243,7 @@ def footer_html(L, contact_col):
     else:
         owner = '%s %s' % (t['brandof'], DT)
     parts.append('    </div>\n    <div class="f-bot">\n'
-                 '      <span>© <span id="yy">%d</span> Danova Stand — %s — P.IVA 05369890263</span>\n'
+                 '      <span>© <span id="yy">%d</span> Danova Stand — %s</span>\n'
                  '      <span class="f-legal">%s<i>·</i><a href="%s/" rel="noopener">%s</a></span></div>\n'
                  '  </div>\n  <div class="giant">DANOVA</div>\n</footer>' % (YEAR, owner, legal, EXT, t['sister']))
     return ''.join(parts)
@@ -259,7 +259,7 @@ def fix_org(n):
     n['description'] = ('Danova Stand progetta, produce, trasporta e monta stand fieristici chiavi in mano '
                         '(preallestiti, modulari e su misura) e allestimenti per eventi, showroom e negozi, '
                         'in Italia e in Europa. Sede a Mansuè (TV), magazzini a Fontanelle (TV) e Trumello (PV).')
-    n['disambiguatingDescription'] = ('Danova Stand è il marchio di ' + DT + ' (P.IVA IT05369890263) '
+    n['disambiguatingDescription'] = ('Danova Stand è il marchio di ' + DT + ' '
                                       'dedicato agli stand fieristici e agli allestimenti.')
     n['parentOrganization'] = {'@type': 'Organization', 'name': DT, 'url': EXT + '/'}
     if isinstance(n.get('knowsAbout'), list):
@@ -551,7 +551,7 @@ def main():
         return (html.unescape(t.group(1)) if t else ''), (html.unescape(d.group(1)) if d else '')
     lines = ['# Danova Stand', '',
              '> Stand fieristici e allestimenti chiavi in mano in Italia e in Europa: progetto 3D, produzione, trasporto, '
-             'montaggio e smontaggio. Marchio di Danova Tech (P.IVA IT05369890263), sede a Mansuè (TV). '
+             'montaggio e smontaggio. Marchio di Danova Tech, sede a Mansuè (TV). '
              'Contatti: info@danova-tech.com, +39 388 470 6887.', '']
     groups = {}
     for path, h in meta:

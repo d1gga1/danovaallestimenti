@@ -133,7 +133,7 @@ window.I18N.en={
     docs:{
       privacy:{ t:'Privacy Policy', s:[
         ['Data controller',
-         `<p><b>Danova Tech</b> — VAT no. 05369890263 — registered office at Via Rigole 48, 31040 Rigole di Mansuè (TV), Italy.<br>
+         `<p><b>Danova Tech</b> — registered office at Via Rigole 48, 31040 Rigole di Mansuè (TV), Italy.<br>
           Email: <a href="mailto:info@danova-tech.com">info@danova-tech.com</a></p>
           <p>Danova Tech is the controller of the personal data collected through this website, pursuant to Regulation (EU) 2016/679 (GDPR) and Italian Legislative Decree 196/2003 as amended by Legislative Decree 101/2018. No Data Protection Officer has been appointed, as the legal conditions requiring one do not apply.</p>`],
         ['What data we process',
@@ -205,7 +205,7 @@ window.I18N.en={
       ]},
       terms:{ t:'Terms of use', s:[
         ['Subject and site owner',
-         `<p>This website is operated by <b>Danova Tech</b> — VAT no. 05369890263 — registered office at Via Rigole 48, 31040 Rigole di Mansuè (TV), Italy, email <a href="mailto:info@danova-tech.com">info@danova-tech.com</a>. These terms govern access to and use of the site and the content it hosts.</p>`],
+         `<p>This website is operated by <b>Danova Tech</b> — registered office at Via Rigole 48, 31040 Rigole di Mansuè (TV), Italy, email <a href="mailto:info@danova-tech.com">info@danova-tech.com</a>. These terms govern access to and use of the site and the content it hosts.</p>`],
         ['Acceptance',
          `<p>By browsing the site you accept these terms in full. If you do not agree with them, please do not use the site.</p>`],
         ['Permitted use',

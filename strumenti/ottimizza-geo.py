@@ -98,8 +98,8 @@ def arricchisci_ld(s, pagina=''):
                     if isinstance(cp, dict) and cp.get('hoursAvailable') != SETTE_GIORNI:
                         cp['hoursAvailable'] = SETTE_GIORNI; cambiato = True
                 po = n.get('parentOrganization')
-                if isinstance(po, dict) and po.get('name') == 'Danova Tech' and 'vatID' not in po:
-                    po['vatID'] = 'IT05369890263'; cambiato = True
+                if isinstance(po, dict) and 'vatID' in po:
+                    del po['vatID']; cambiato = True
             if 'WebSite' in t and n.get('@id') == SITE + '#website' and 'alternateName' not in n:
                 n['alternateName'] = ['danovastand.com', 'Danova Stand allestimenti fieristici']
                 cambiato = True; stats['website'] += 1

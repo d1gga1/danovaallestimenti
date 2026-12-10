@@ -133,7 +133,7 @@ window.I18N.es={
     docs:{
       privacy:{ t:'Política de privacidad', s:[
         ['Responsable del tratamiento',
-         `<p><b>Danova Tech</b> — NIF/IVA 05369890263 — domicilio social en Via Rigole 48, 31040 Rigole di Mansuè (TV), Italia.<br>
+         `<p><b>Danova Tech</b> — domicilio social en Via Rigole 48, 31040 Rigole di Mansuè (TV), Italia.<br>
           Email: <a href="mailto:info@danova-tech.com">info@danova-tech.com</a></p>
           <p>Danova Tech es la responsable del tratamiento de los datos personales recogidos a través de esta web, conforme al Reglamento (UE) 2016/679 (RGPD) y al decreto legislativo italiano 196/2003, modificado por el decreto legislativo 101/2018. No se ha designado delegado de protección de datos, al no concurrir los supuestos legales que lo exigen.</p>`],
         ['Qué datos tratamos',
@@ -205,7 +205,7 @@ window.I18N.es={
       ]},
       terms:{ t:'Condiciones de uso', s:[
         ['Objeto y titular de la web',
-         `<p>Esta web está gestionada por <b>Danova Tech</b> — NIF/IVA 05369890263 — domicilio social en Via Rigole 48, 31040 Rigole di Mansuè (TV), Italia, email <a href="mailto:info@danova-tech.com">info@danova-tech.com</a>. Estas condiciones regulan el acceso a la web y el uso de los contenidos que aloja.</p>`],
+         `<p>Esta web está gestionada por <b>Danova Tech</b> — domicilio social en Via Rigole 48, 31040 Rigole di Mansuè (TV), Italia, email <a href="mailto:info@danova-tech.com">info@danova-tech.com</a>. Estas condiciones regulan el acceso a la web y el uso de los contenidos que aloja.</p>`],
         ['Aceptación',
          `<p>Al navegar por la web aceptas estas condiciones en su totalidad. Si no estás de acuerdo con ellas, no utilices la web.</p>`],
         ['Uso permitido',

@@ -133,7 +133,7 @@ window.I18N.it={
     docs:{
       privacy:{ t:'Privacy Policy', s:[
         ['Titolare del trattamento',
-         `<p><b>Danova Tech</b> — P.IVA 05369890263 — sede legale in Via Rigole 48, 31040 Rigole di Mansuè (TV).<br>
+         `<p><b>Danova Tech</b> — sede legale in Via Rigole 48, 31040 Rigole di Mansuè (TV).<br>
           Email: <a href="mailto:info@danova-tech.com">info@danova-tech.com</a></p>
           <p>Danova Tech è titolare del trattamento dei dati personali raccolti attraverso questo sito, ai sensi del Regolamento (UE) 2016/679 (GDPR) e del D.lgs. 196/2003 come modificato dal D.lgs. 101/2018. Non è stato nominato un Responsabile della protezione dei dati (DPO), non ricorrendone i presupposti di legge.</p>`],
         ['Quali dati trattiamo',
@@ -205,7 +205,7 @@ window.I18N.it={
       ]},
       terms:{ t:'Termini e condizioni d\'uso', s:[
         ['Oggetto e titolare del sito',
-         `<p>Questo sito è gestito da <b>Danova Tech</b> — P.IVA 05369890263 — sede legale in Via Rigole 48, 31040 Rigole di Mansuè (TV), email <a href="mailto:info@danova-tech.com">info@danova-tech.com</a>. I presenti termini disciplinano l'accesso e l'uso del sito e dei contenuti che ospita.</p>`],
+         `<p>Questo sito è gestito da <b>Danova Tech</b> — sede legale in Via Rigole 48, 31040 Rigole di Mansuè (TV), email <a href="mailto:info@danova-tech.com">info@danova-tech.com</a>. I presenti termini disciplinano l'accesso e l'uso del sito e dei contenuti che ospita.</p>`],
         ['Accettazione',
          `<p>Navigando sul sito accetti integralmente questi termini. Se non li condividi, ti invitiamo a non utilizzare il sito.</p>`],
         ['Uso consentito',
