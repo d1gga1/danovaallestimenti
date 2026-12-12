@@ -262,3 +262,17 @@ link "LinkedIn Danova Stand" nel footer accanto agli altri social e riga "Profil
   "Prossime fiere" in home e collega i nomi dei calendari alle pagine fiera.
 - `genera-feed-e-testo.py`: `llms.txt` corto (da 262 a 44 KB), `llms-full.txt` solo italiano e inglese.
 - `pubblica.yml`: `Claude outputs/`, `progetti_danova_blender/` e `nuove_foto_newstand/` non vanno piu' online.
+
+## Pagine di riferimento per Google, Bing e AI + fornitore Pandoora Group (12/12/2026)
+`python3 strumenti/genera-pagine-riferimento.py` (idempotente; testi dei glossari in `strumenti/riferimento_testi.py`).
+Lanciarlo **dopo tutti gli altri script e prima di `ottimizza-geo.py` e `genera-feed-e-testo.py`**.
+- Pagine nuove: `/glossario-fieristico/` + `/en/trade-show-glossary/` (schema DefinedTermSet, collegate con hreflang),
+  `/guide/stand-preallestito-modulare-o-su-misura/` (tabella di confronto), `/guide/carnet-ata-spedire-stand-all-estero/`,
+  `/allestimento-mostra-fotografica/` (query da 140 ricerche/mese, prima assente), `/domande-frequenti/` (25 domande, FAQPage).
+  Modelli: `guide/materiali-ignifughi-stand/` (IT) e `en/exhibiting-at-trade-fairs-in-italy/` (EN). Nessun prezzo in euro.
+- Collegamenti: riquadro Guide della home, "Approfondisci" di 18 pagine vicine, sitemap, `llms.txt` (Pagine principali).
+- `DESC_CORTE`: 19 description oltre i 165 caratteri accorciate (le altre segnalate dall'audit sono lunghe solo per gli `&#x27;`).
+- Fornitore: i **pannelli tamburati** li fornisce **Pandoora Group** (https://pandooragroup.it/): citato in Chi siamo (come lavoriamo),
+  nella voce "Pannello tamburato" dei due glossari e in `llms.txt` (riga "Fornitori").
+- Date: il 12/12 `ottimizza-geo.py` avrebbe messo la data di oggi a tutte le 1.243 pagine (impronte vecchie dopo il commit del 10/12
+  sulla partita IVA). Le pagine non toccate hanno ripreso la loro data; le impronte in `date-pagine.json` sono aggiornate.
